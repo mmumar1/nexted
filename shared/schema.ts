@@ -498,6 +498,10 @@ export const partnershipInterests = pgTable("partnership_interests", {
   additionalComments: text("additional_comments"),
   acknowledged: boolean("acknowledged").notNull().default(false),
   submittedAt: timestamp("submitted_at", { withTimezone: true }).notNull().defaultNow(),
+  reviewStatus: text("review_status").notNull().default("pending"),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  reviewedBy: varchar("reviewed_by"),
+  schoolId: varchar("school_id"),
 });
 
 export type PartnershipInterest = typeof partnershipInterests.$inferSelect;
@@ -522,6 +526,143 @@ export const organizationPartnershipInterests = pgTable("organization_partnershi
 });
 
 export type OrganizationPartnershipInterest = typeof organizationPartnershipInterests.$inferSelect;
+
+export const schools = pgTable("schools", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  name: text("name").notNull(),
+  address: text("address").notNull(),
+  cityOrLga: text("city_or_lga").notNull(),
+  state: text("state").notNull(),
+  schoolType: text("school_type").notNull(),
+  websiteOrSocialPage: text("website_or_social_page"),
+  partnershipTier: text("partnership_tier").notNull().default("tier2"),
+  status: text("status").notNull().default("active"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type School = typeof schools.$inferSelect;
+
+export interface SchoolWorkspace {
+  id: string;
+  name: string;
+  cityOrLga: string;
+  state: string;
+  partnershipTier: string;
+  status: string;
+  role: string;
+  joinedAt: Date;
+}
+
+export interface SchoolMemberSummary {
+  userId: string;
+  email: string;
+  fullName: string;
+  role: string;
+  status: string;
+  joinedAt: Date;
+}
+
+export interface SchoolPerformanceConsentStatus {
+  consented: boolean;
+  consentedAt: Date | null;
+}
+
+export const SCHOOL_PERFORMANCE_CONSENT_VERSION = "school-performance-v1";
+export const SCHOOL_PERFORMANCE_REPORT_PAGE_SIZE = 50;
+
+export interface SchoolQuizPerformance {
+  id: string;
+  quizTitle: string;
+  moduleTitle: string;
+  courseTitle: string;
+  score: number;
+  totalQuestions: number;
+  passed: boolean;
+  attemptedAt: Date;
+}
+
+export interface SchoolCbtPerformance {
+  id: string;
+  examType: CbtExamType | null;
+  mode: CbtAttemptMode;
+  status: CbtAttemptStatus;
+  score: number;
+  totalQuestions: number;
+  startedAt: Date;
+  submittedAt: Date | null;
+}
+
+export interface SchoolProjectPerformance {
+  id: string;
+  title: string;
+  courseTitle: string;
+  status: string;
+  submittedAt: Date;
+}
+
+export interface SchoolStudentPerformance {
+  userId: string;
+  fullName: string;
+  consentedAt: Date | null;
+  quizAttempts: SchoolQuizPerformance[];
+  cbtAttempts: SchoolCbtPerformance[];
+  projectSubmissions: SchoolProjectPerformance[];
+}
+
+export interface SchoolPerformanceReport {
+  students: SchoolStudentPerformance[];
+  page: number;
+  hasMore: boolean;
+}
+
+export const schoolPerformanceConsents = pgTable("school_performance_consents", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  schoolId: varchar("school_id").notNull(),
+  userId: varchar("user_id").notNull(),
+  consentVersion: text("consent_version").notNull(),
+  consentedAt: timestamp("consented_at", { withTimezone: true }).notNull().defaultNow(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+});
+
+export type SchoolPerformanceConsentRecord = typeof schoolPerformanceConsents.$inferSelect;
+
+export const schoolMemberships = pgTable("school_memberships", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  schoolId: varchar("school_id").notNull(),
+  userId: varchar("user_id").notNull(),
+  role: text("role").notNull(),
+  status: text("status").notNull().default("active"),
+  invitedBy: varchar("invited_by"),
+  joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type SchoolMembership = typeof schoolMemberships.$inferSelect;
+
+export const schoolJoinCodes = pgTable("school_join_codes", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  schoolId: varchar("school_id").notNull(),
+  codeHash: text("code_hash").notNull(),
+  createdBy: varchar("created_by").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type SchoolJoinCode = typeof schoolJoinCodes.$inferSelect;
+
+export const schoolInvitations = pgTable("school_invitations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  schoolId: varchar("school_id").notNull(),
+  email: text("email").notNull(),
+  role: text("role").notNull(),
+  tokenHash: text("token_hash").notNull(),
+  invitedBy: varchar("invited_by").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type SchoolInvitation = typeof schoolInvitations.$inferSelect;
 
 // Login schema
 export const loginSchema = z.object({

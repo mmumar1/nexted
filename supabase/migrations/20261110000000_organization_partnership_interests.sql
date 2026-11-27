@@ -8,7 +8,7 @@ create table if not exists public.organization_partnership_interests (
   phone_number text not null,
   website_or_social_page text,
   location text not null,
-  areas_of_interest text[] not null check (cardinality(areas_of_interest) > 0),
+  areas_of_interest text[] not null check (cardinality  (areas_of_interest) > 0),
   other_interest text,
   partnership_proposal text not null,
   partnership_arrangement text not null check (partnership_arrangement in ('Learning Access Partner', 'Digital Learning Partner', 'Strategic Education Partner', 'Need further info')),

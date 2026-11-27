@@ -1,6 +1,6 @@
 import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
-import { createHmac, randomBytes, timingSafeEqual } from "crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "crypto";
 import { getSubscriptionExpiryDate, isPaymentPlanId, isSubscriptionActive, PAYMENT_PLANS, type PaymentPlanId } from "../shared/payment-plans.js";
 import { storage } from "./storage.js";
 import {
@@ -23,10 +23,16 @@ import {
   type EventInput,
   type Module,
   type QuizQuestion,
+  SCHOOL_PERFORMANCE_CONSENT_VERSION,
 } from "../shared/schema.js";
 import { courseImportPayloadSchema } from "../shared/course-import.js";
 import { partnershipInterestInputSchema } from "../shared/partnership-interest.js";
 import { organizationPartnershipInterestInputSchema } from "../shared/organization-partnership-interest.js";
+import {
+  acceptSchoolInvitationSchema,
+  createSchoolInvitationSchema,
+  joinSchoolWithCodeSchema,
+} from "../shared/schools.js";
 import { z } from "zod";
 import { createSupabaseAdminClient, createSupabaseAuthClient } from "./supabase-admin.js";
 import { compareModuleOrder, isModuleWithinFreeTopLevelTier } from "../shared/module-utils.js";
@@ -52,6 +58,13 @@ const quizQuestionInputSchema = z.object({
   correctAnswer: z.number().int().min(1).max(4),
   correctAnswerBase: z.literal(1),
 });
+const schoolIdSchema = z.string().uuid();
+const schoolPerformancePageSchema = z
+  .string()
+  .regex(/^\d+$/)
+  .transform(Number)
+  .pipe(z.number().int().min(0).max(1000))
+  .optional();
 
 export async function registerRoutes(app: Express): Promise<Server> {
   // Authentication routes
@@ -186,6 +199,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
     return requester;
   };
 
+  const requireAuthenticatedProfile = async (req: Request, res: Response) => {
+    const authorization = req.header("Authorization");
+    const accessToken = authorization?.startsWith("Bearer ")
+      ? authorization.slice("Bearer ".length)
+      : undefined;
+    if (!accessToken) {
+      res.status(401).json({ error: "Supabase access token required" });
+      return undefined;
+    }
+
+    const { data, error } = await createSupabaseAuthClient().auth.getUser(accessToken);
+    if (error || !data.user) {
+      res.status(401).json({ error: "Invalid Supabase session" });
+      return undefined;
+    }
+
+    const requester = await storage.getUser(data.user.id);
+    if (!requester) {
+      res.status(403).json({ error: "Learnpedia profile is required" });
+      return undefined;
+    }
+    return requester;
+  };
+
   const requireAuthenticatedStudent = async (req: Request, res: Response) => {
     const authorization = req.header("Authorization");
     const accessToken = authorization?.startsWith("Bearer ")
@@ -272,6 +309,282 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   const isSuperAdmin = (role?: string | null) => ["admin", "super_admin", "superadmin"].includes(role || "");
   const canReviewManualPayments = (role?: string | null) => role === "super_admin";
+
+  const requireSchoolAdmin = async (schoolId: string, requesterId: string, res: Response) => {
+    const membership = await storage.getSchoolMembership(schoolId, requesterId);
+    if (!membership || membership.role !== "school_admin") {
+      res.status(403).json({ error: "School administrator access required" });
+      return undefined;
+    }
+    return membership;
+  };
+
+  app.post("/api/admin/partnership-interests/:id/approve", async (req, res) => {
+    const reviewer = await requireAuthenticatedPartnerAdmin(req, res);
+    if (!reviewer) return;
+
+    try {
+      const school = await storage.approveSchoolPartnership(req.params.id, reviewer.id);
+      return res.status(200).json({ school });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not approve school application";
+      if (message.includes("must create a Learnpedia account")) {
+        return res.status(409).json({ error: message });
+      }
+      if (message === "School application not found") {
+        return res.status(404).json({ error: message });
+      }
+      console.error("Could not approve school partnership:", error);
+      return res.status(500).json({ error: "Could not approve school application" });
+    }
+  });
+
+  app.get("/api/schools", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    try {
+      return res.json(await storage.getUserSchools(requester.id));
+    } catch (error) {
+      console.error("Could not load school memberships:", error);
+      return res.status(500).json({ error: "Could not load your schools" });
+    }
+  });
+
+  app.get("/api/schools/:schoolId/performance-consent", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    if (requester.role !== "student") {
+      return res.status(403).json({ error: "Only student accounts can manage performance sharing" });
+    }
+    const schoolId = schoolIdSchema.safeParse(req.params.schoolId);
+    if (!schoolId.success) return res.status(400).json({ error: "Invalid school ID" });
+    try {
+      const membership = await storage.getSchoolMembership(schoolId.data, requester.id);
+      if (!membership || membership.role !== "student") {
+        return res.status(403).json({ error: "An active student school membership is required" });
+      }
+      return res.json(await storage.getSchoolPerformanceConsent(schoolId.data, requester.id));
+    } catch (error) {
+      console.error("Could not load school performance consent:", error);
+      return res.status(500).json({ error: "Could not load performance sharing status" });
+    }
+  });
+
+  app.post("/api/schools/:schoolId/performance-consent", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    if (requester.role !== "student") {
+      return res.status(403).json({ error: "Only student accounts can manage performance sharing" });
+    }
+    const schoolId = schoolIdSchema.safeParse(req.params.schoolId);
+    if (!schoolId.success) return res.status(400).json({ error: "Invalid school ID" });
+    try {
+      const membership = await storage.getSchoolMembership(schoolId.data, requester.id);
+      if (!membership || membership.role !== "student") {
+        return res.status(403).json({ error: "An active student school membership is required" });
+      }
+      const consent = await storage.grantSchoolPerformanceConsent(
+        schoolId.data,
+        requester.id,
+        SCHOOL_PERFORMANCE_CONSENT_VERSION,
+      );
+      return res.json(consent);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not record performance consent";
+      if (message.includes("active student school membership")) {
+        return res.status(403).json({ error: message });
+      }
+      console.error("Could not record school performance consent:", error);
+      return res.status(500).json({ error: "Could not enable performance sharing" });
+    }
+  });
+
+  app.delete("/api/schools/:schoolId/performance-consent", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    if (requester.role !== "student") {
+      return res.status(403).json({ error: "Only student accounts can manage performance sharing" });
+    }
+    const schoolId = schoolIdSchema.safeParse(req.params.schoolId);
+    if (!schoolId.success) return res.status(400).json({ error: "Invalid school ID" });
+    try {
+      const membership = await storage.getSchoolMembership(schoolId.data, requester.id);
+      if (!membership || membership.role !== "student") {
+        return res.status(403).json({ error: "An active student school membership is required" });
+      }
+      return res.json(await storage.revokeSchoolPerformanceConsent(schoolId.data, requester.id));
+    } catch (error) {
+      console.error("Could not revoke school performance consent:", error);
+      return res.status(500).json({ error: "Could not withdraw performance sharing" });
+    }
+  });
+
+  app.get("/api/schools/:schoolId/performance", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    const schoolId = schoolIdSchema.safeParse(req.params.schoolId);
+    if (!schoolId.success) return res.status(400).json({ error: "Invalid school ID" });
+    const page = schoolPerformancePageSchema.safeParse(req.query.page);
+    if (!page.success) return res.status(400).json({ error: "Invalid performance report page" });
+    try {
+      if (!(await requireSchoolAdmin(schoolId.data, requester.id, res))) return;
+      return res.json(await storage.getSchoolPerformanceReport(schoolId.data, requester.id, page.data ?? 0));
+    } catch (error) {
+      console.error("Could not load school performance report:", error);
+      return res.status(500).json({ error: "Could not load school performance" });
+    }
+  });
+
+  app.get("/api/schools/:schoolId/members", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    if (!(await requireSchoolAdmin(req.params.schoolId, requester.id, res))) return;
+    try {
+      return res.json(await storage.getSchoolMembers(req.params.schoolId));
+    } catch (error) {
+      console.error("Could not load school members:", error);
+      return res.status(500).json({ error: "Could not load school members" });
+    }
+  });
+
+  app.post("/api/schools/:schoolId/join-codes", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    if (!(await requireSchoolAdmin(req.params.schoolId, requester.id, res))) return;
+    const code = randomBytes(8).toString("hex").toUpperCase();
+    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+    const codeHash = createHash("sha256").update(code).digest("hex");
+    try {
+      const id = await storage.createSchoolJoinCode(
+        req.params.schoolId,
+        requester.id,
+        codeHash,
+        expiresAt,
+      );
+      return res.status(201).json({ id, code, expiresAt });
+    } catch (error) {
+      console.error("Could not create school join code:", error);
+      return res.status(500).json({ error: "Could not create a school join code" });
+    }
+  });
+
+  app.post("/api/schools/join", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    if (requester.role !== "student") {
+      return res.status(403).json({ error: "Only learner accounts can join using a school code" });
+    }
+    try {
+      const { code } = joinSchoolWithCodeSchema.parse(req.body);
+      const codeHash = createHash("sha256").update(code.toUpperCase()).digest("hex");
+      await storage.joinSchoolWithCode(codeHash, requester.id);
+      return res.status(200).json({ schools: await storage.getUserSchools(requester.id) });
+    } catch (error) {
+      if (error instanceof z.ZodError) return res.status(400).json({ error: "Enter a valid school code" });
+      const message = error instanceof Error ? error.message : "Could not join this school";
+      if (message.includes("invalid, expired, or revoked") || message.includes("not currently accepting")) {
+        return res.status(400).json({ error: message });
+      }
+      console.error("Could not join school using code:", error);
+      return res.status(500).json({ error: "Could not join this school" });
+    }
+  });
+
+  app.post("/api/schools/:schoolId/invitations", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    if (!(await requireSchoolAdmin(req.params.schoolId, requester.id, res))) return;
+    try {
+      const input = createSchoolInvitationSchema.parse(req.body);
+      const token = randomBytes(32).toString("base64url");
+      const tokenHash = createHash("sha256").update(token).digest("hex");
+      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      await storage.createSchoolInvitation(
+        req.params.schoolId,
+        input.email,
+        input.role,
+        requester.id,
+        tokenHash,
+        expiresAt,
+      );
+      return res.status(201).json({
+        email: input.email,
+        role: input.role,
+        token,
+        expiresAt,
+      });
+    } catch (error) {
+      if (error instanceof z.ZodError) return res.status(400).json({ error: error.errors });
+      console.error("Could not create school invitation:", error);
+      return res.status(500).json({ error: "Could not create a school invitation" });
+    }
+  });
+
+  app.post("/api/schools/invitations/accept", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    try {
+      const { token } = acceptSchoolInvitationSchema.parse(req.body);
+      const tokenHash = createHash("sha256").update(token).digest("hex");
+      await storage.acceptSchoolInvitation(tokenHash, requester.id);
+      return res.status(200).json({ schools: await storage.getUserSchools(requester.id) });
+    } catch (error) {
+      if (error instanceof z.ZodError) return res.status(400).json({ error: "This school invitation link is invalid" });
+      const message = error instanceof Error ? error.message : "Could not accept school invitation";
+      if (
+        message.includes("invalid, expired, or already used")
+        || message.includes("Sign in with the email")
+        || message.includes("not currently accepting")
+      ) {
+        return res.status(400).json({ error: message });
+      }
+      console.error("Could not accept school invitation:", error);
+      return res.status(500).json({ error: "Could not accept this school invitation" });
+    }
+  });
+
+  app.delete("/api/schools/:schoolId/membership", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    const membership = await storage.getSchoolMembership(req.params.schoolId, requester.id);
+    if (!membership) return res.status(404).json({ error: "School membership not found" });
+    if (membership.role === "school_admin") {
+      const members = await storage.getSchoolMembers(req.params.schoolId);
+      if (members.filter((member) => member.role === "school_admin").length <= 1) {
+        return res.status(409).json({ error: "Transfer school administrator access before leaving this school" });
+      }
+    }
+    try {
+      const left = await storage.leaveSchool(req.params.schoolId, requester.id);
+      return res.json({ left });
+    } catch (error) {
+      console.error("Could not leave school:", error);
+      return res.status(500).json({ error: "Could not leave this school" });
+    }
+  });
+
+  app.delete("/api/schools/:schoolId/members/:userId", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    if (!(await requireSchoolAdmin(req.params.schoolId, requester.id, res))) return;
+    if (req.params.userId === requester.id) {
+      return res.status(400).json({ error: "Use Leave school to remove your own membership" });
+    }
+    const member = await storage.getSchoolMembership(req.params.schoolId, req.params.userId);
+    if (!member) return res.status(404).json({ error: "School member not found" });
+    if (member.role === "school_admin") {
+      const members = await storage.getSchoolMembers(req.params.schoolId);
+      if (members.filter((item) => item.role === "school_admin").length <= 1) {
+        return res.status(409).json({ error: "A school must have at least one administrator" });
+      }
+    }
+    try {
+      return res.json({ removed: await storage.removeSchoolMember(req.params.schoolId, req.params.userId) });
+    } catch (error) {
+      console.error("Could not remove school member:", error);
+      return res.status(500).json({ error: "Could not remove this school member" });
+    }
+  });
 
   app.post("/api/partnership-interests", async (req, res) => {
     try {

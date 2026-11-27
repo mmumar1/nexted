@@ -1,6 +1,6 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, BookOpen, CalendarClock, CalendarDays, ClipboardList, Compass, FolderKanban, Handshake, LayoutDashboard, LogOut, Medal, Menu, MessageCircle, Moon, Sun } from "lucide-react";
+import { Bell, BookOpen, CalendarClock, CalendarDays, ClipboardList, Compass, FolderKanban, Handshake, LayoutDashboard, LogOut, Medal, Menu, MessageCircle, Moon, School, Sun } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { BrandLogo } from "@/components/brand-logo";
 import { Button } from "@/components/ui/button";
@@ -115,11 +115,12 @@ export function Navbar() {
     icon: Compass,
     sectionId: "explore-courses",
   };
+  const mySchoolsNavItem: NavItem = { href: "/schools", label: "My Schools", icon: School };
   const staffNavItems = user?.role && ["admin", "super_admin", "instructor"].includes(user.role)
-    ? [...navItems, { href: "/admin", label: "Admin CMS", icon: LayoutDashboard }]
+    ? [...navItems, mySchoolsNavItem, { href: "/admin", label: "Admin CMS", icon: LayoutDashboard }]
     : user?.role === "student"
-      ? [navItems[0], navItems[1], exploreCoursesNavItem, navItems[2], navItems[3]]
-      : navItems;
+      ? [navItems[0], navItems[1], exploreCoursesNavItem, navItems[2], navItems[3], mySchoolsNavItem]
+      : user ? [...navItems, mySchoolsNavItem] : navItems;
   const isNavItemActive = (item: NavItem) => item.sectionId
     ? location.startsWith("/courses") && window.location.hash === `#${item.sectionId}`
     : location === item.href;

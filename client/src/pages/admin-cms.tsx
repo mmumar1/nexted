@@ -357,6 +357,19 @@ export default function AdminCms() {
     enabled: isSuperAdmin(user?.role),
     refetchInterval: 60_000,
   });
+  const approveSchoolApplication = useMutation({
+    mutationFn: (id: string) => apiRequest("POST", `/api/admin/partnership-interests/${id}/approve`, {}),
+    onSuccess: () => {
+      invalidate(["/api/admin/partnership-interests", adminId]);
+      invalidate(["/api/schools"]);
+      toast({ title: "School partnership approved", description: "The school workspace is active and its contact has school administrator access." });
+    },
+    onError: (error: Error) => toast({
+      title: "Could not approve school application",
+      description: error.message,
+      variant: "destructive",
+    }),
+  });
 
   const unreadPartnershipCount =
     (partnershipInterests.data || []).filter((submission) => !readPartnershipIds.includes(submission.id)).length
@@ -1126,6 +1139,8 @@ export default function AdminCms() {
               isLoading={partnershipInterests.isLoading}
               isError={partnershipInterests.isError}
               onRefresh={() => partnershipInterests.refetch()}
+              onApprove={(id) => approveSchoolApplication.mutate(id)}
+              approvalPending={approveSchoolApplication.isPending}
               organizationSubmissions={organizationPartnershipInterests.data || []}
               organizationsLoading={organizationPartnershipInterests.isLoading}
               organizationsError={organizationPartnershipInterests.isError}
@@ -2555,6 +2570,8 @@ function PartnershipInterestPanel({
   isLoading,
   isError,
   onRefresh,
+  onApprove,
+  approvalPending,
   organizationSubmissions,
   organizationsLoading,
   organizationsError,
@@ -2564,6 +2581,8 @@ function PartnershipInterestPanel({
   isLoading: boolean;
   isError: boolean;
   onRefresh: () => void;
+  onApprove: (id: string) => void;
+  approvalPending: boolean;
   organizationSubmissions: OrganizationPartnershipInterest[];
   organizationsLoading: boolean;
   organizationsError: boolean;
@@ -2599,6 +2618,8 @@ function PartnershipInterestPanel({
           isLoading={isLoading}
           isError={isError}
           onRefresh={onRefresh}
+          onApprove={onApprove}
+          approvalPending={approvalPending}
         />
       ) : (
         <OrganizationPartnershipInterestList
@@ -2617,11 +2638,15 @@ function SchoolPartnershipInterestList({
   isLoading,
   isError,
   onRefresh,
+  onApprove,
+  approvalPending,
 }: {
   submissions: PartnershipInterest[];
   isLoading: boolean;
   isError: boolean;
   onRefresh: () => void;
+  onApprove: (id: string) => void;
+  approvalPending: boolean;
 }) {
   if (isLoading) {
     return <Card><CardContent className="p-8 text-center text-muted-foreground">Loading school applications...</CardContent></Card>;
@@ -2651,6 +2676,9 @@ function SchoolPartnershipInterestList({
                 <span className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold">{submission.schoolName}</span>
                   <Badge variant="outline">{submission.schoolType}</Badge>
+                  <Badge variant={submission.reviewStatus === "approved" ? "default" : "secondary"}>
+                    {submission.reviewStatus === "approved" ? "Workspace active" : "Pending review"}
+                  </Badge>
                 </span>
                 <span className="mt-1 block truncate text-sm font-normal text-muted-foreground">
                   {submission.cityOrLga}, {submission.state} · {submission.contactName} · {submission.emailAddress}
@@ -2661,6 +2689,20 @@ function SchoolPartnershipInterestList({
               </span>
             </AccordionTrigger>
             <AccordionContent className="space-y-5 pb-5">
+              {submission.reviewStatus !== "approved" && (
+                <div className="rounded-md border bg-muted/30 p-4">
+                  <p className="text-sm text-muted-foreground">
+                    Approval creates a Tier 2 school workspace and grants school administrator access to this contact’s existing Learnpedia account ({submission.emailAddress}).
+                  </p>
+                  <Button
+                    className="mt-3"
+                    disabled={approvalPending}
+                    onClick={() => onApprove(submission.id)}
+                  >
+                    {approvalPending ? "Approving…" : "Approve and create school workspace"}
+                  </Button>
+                </div>
+              )}
               <p className="text-sm text-muted-foreground">{submission.schoolAddress}</p>
               <div>
                 <h3 className="mb-3 text-sm font-semibold">Administrative contact</h3>

@@ -1,5 +1,6 @@
 import dotenv from "dotenv";
 import { isSubscriptionActive } from "../shared/payment-plans.js";
+import { SCHOOL_PERFORMANCE_REPORT_PAGE_SIZE } from "../shared/schema.js";
 import { createSupabaseAdminClient } from "./supabase-admin.js";
 import type { IStorage } from "./storage.js";
 import type {
@@ -33,6 +34,13 @@ import type {
   Project,
   PartnershipInterest,
   OrganizationPartnershipInterest,
+  School,
+  SchoolMembership,
+  SchoolWorkspace,
+  SchoolMemberSummary,
+  SchoolPerformanceConsentStatus,
+  SchoolPerformanceReport,
+  SchoolStudentPerformance,
   Quiz,
   QuizAttempt,
   User,
@@ -41,6 +49,7 @@ import type {
 import type { CourseImportPayload } from "../shared/course-import.js";
 import type { PartnershipInterestInput } from "../shared/partnership-interest.js";
 import type { OrganizationPartnershipInterestInput } from "../shared/organization-partnership-interest.js";
+import type { SchoolMembershipRole } from "../shared/schools.js";
 
 // The server reads the local file during development; production uses platform env vars.
 dotenv.config({ path: ".env.local" });
@@ -70,6 +79,33 @@ function mapProfile(row: DatabaseRow): User {
     whatsappNumber: row.whatsapp_number ?? null,
     referralCode: row.referral_code ?? null,
     lastLoginAt: row.last_login_at ? new Date(row.last_login_at) : null,
+  };
+}
+
+function mapSchool(row: DatabaseRow): School {
+  return {
+    id: row.id,
+    name: row.name,
+    address: row.address,
+    cityOrLga: row.city_or_lga,
+    state: row.state,
+    schoolType: row.school_type,
+    websiteOrSocialPage: row.website_or_social_page ?? null,
+    partnershipTier: row.partnership_tier,
+    status: row.status,
+    createdAt: new Date(row.created_at),
+  };
+}
+
+function mapSchoolMembership(row: DatabaseRow): SchoolMembership {
+  return {
+    id: row.id,
+    schoolId: row.school_id,
+    userId: row.user_id,
+    role: row.role,
+    status: row.status,
+    invitedBy: row.invited_by ?? null,
+    joinedAt: new Date(row.joined_at),
   };
 }
 
@@ -1199,7 +1235,401 @@ export class SupabaseStorage implements IStorage {
       additionalComments: row.additional_comments,
       acknowledged: row.acknowledged,
       submittedAt: new Date(row.submitted_at),
+      reviewStatus: row.review_status,
+      reviewedAt: row.reviewed_at ? new Date(row.reviewed_at) : null,
+      reviewedBy: row.reviewed_by ?? null,
+      schoolId: row.school_id ?? null,
     }));
+  }
+
+  async approveSchoolPartnership(interestId: string, reviewerId: string): Promise<School> {
+    const { data, error } = await this.client.rpc("approve_school_partnership", {
+      p_interest_id: interestId,
+      p_reviewer_id: reviewerId,
+    });
+    return mapSchool(required(data, error)!);
+  }
+
+  async getUserSchools(userId: string): Promise<SchoolWorkspace[]> {
+    const { data, error } = await this.client
+      .from("school_memberships")
+      .select("role, joined_at, schools!inner(id, name, city_or_lga, state, partnership_tier, status)")
+      .eq("user_id", userId)
+      .eq("status", "active")
+      .order("joined_at", { ascending: false });
+    return (required(data, error) ?? []).map((row: DatabaseRow) => {
+      const school = Array.isArray(row.schools) ? row.schools[0] : row.schools;
+      return {
+        id: school.id,
+        name: school.name,
+        cityOrLga: school.city_or_lga,
+        state: school.state,
+        partnershipTier: school.partnership_tier,
+        status: school.status,
+        role: row.role,
+        joinedAt: new Date(row.joined_at),
+      };
+    });
+  }
+
+  async getSchoolMembership(schoolId: string, userId: string): Promise<SchoolMembership | undefined> {
+    const { data, error } = await this.client
+      .from("school_memberships")
+      .select("*")
+      .eq("school_id", schoolId)
+      .eq("user_id", userId)
+      .eq("status", "active")
+      .maybeSingle();
+    return data ? mapSchoolMembership(required(data, error)!) : undefined;
+  }
+
+  async getSchoolMembers(schoolId: string): Promise<SchoolMemberSummary[]> {
+    const { data, error } = await this.client
+      .from("school_memberships")
+      .select("user_id, role, status, joined_at, profiles!school_memberships_user_id_fkey(email, full_name)")
+      .eq("school_id", schoolId)
+      .eq("status", "active")
+      .order("joined_at", { ascending: true });
+    return (required(data, error) ?? []).map((row: DatabaseRow) => {
+      const profile = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+      return {
+        userId: row.user_id,
+        email: profile.email,
+        fullName: profile.full_name,
+        role: row.role,
+        status: row.status,
+        joinedAt: new Date(row.joined_at),
+      };
+    });
+  }
+
+  async createSchoolJoinCode(
+    schoolId: string,
+    createdBy: string,
+    codeHash: string,
+    expiresAt: Date,
+  ): Promise<string> {
+    const { error: revokeError } = await this.client
+      .from("school_join_codes")
+      .update({ revoked_at: new Date().toISOString() })
+      .eq("school_id", schoolId)
+      .is("revoked_at", null);
+    if (revokeError) throw new Error(revokeError.message);
+
+    const { data, error } = await this.client
+      .from("school_join_codes")
+      .insert({
+        school_id: schoolId,
+        code_hash: codeHash,
+        created_by: createdBy,
+        expires_at: expiresAt.toISOString(),
+      })
+      .select("id")
+      .single();
+    if (error) throw new Error(error.message);
+    return data.id;
+  }
+
+  async joinSchoolWithCode(codeHash: string, userId: string): Promise<SchoolMembership> {
+    const { data, error } = await this.client.rpc("join_school_with_code", {
+      p_code_hash: codeHash,
+      p_user_id: userId,
+    });
+    const result = required(data, error)!;
+    return mapSchoolMembership(result.membership);
+  }
+
+  async createSchoolInvitation(
+    schoolId: string,
+    email: string,
+    role: SchoolMembershipRole,
+    invitedBy: string,
+    tokenHash: string,
+    expiresAt: Date,
+  ): Promise<void> {
+    const { error } = await this.client.from("school_invitations").insert({
+      school_id: schoolId,
+      email: email.trim().toLowerCase(),
+      role,
+      token_hash: tokenHash,
+      invited_by: invitedBy,
+      expires_at: expiresAt.toISOString(),
+    });
+    if (error) throw new Error(error.message);
+  }
+
+  async acceptSchoolInvitation(tokenHash: string, userId: string): Promise<SchoolMembership> {
+    const { data, error } = await this.client.rpc("accept_school_invitation", {
+      p_token_hash: tokenHash,
+      p_user_id: userId,
+    });
+    const result = required(data, error)!;
+    return mapSchoolMembership(result.membership);
+  }
+
+  async leaveSchool(schoolId: string, userId: string): Promise<boolean> {
+    const { data, error } = await this.client
+      .from("school_memberships")
+      .update({ status: "left" })
+      .eq("school_id", schoolId)
+      .eq("user_id", userId)
+      .eq("status", "active")
+      .select("id")
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return !!data;
+  }
+
+  async removeSchoolMember(schoolId: string, userId: string): Promise<boolean> {
+    const { data, error } = await this.client
+      .from("school_memberships")
+      .update({ status: "removed" })
+      .eq("school_id", schoolId)
+      .eq("user_id", userId)
+      .eq("status", "active")
+      .select("id")
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return !!data;
+  }
+
+  async getSchoolPerformanceConsent(
+    schoolId: string,
+    userId: string,
+  ): Promise<SchoolPerformanceConsentStatus> {
+    const { data, error } = await this.client
+      .from("school_performance_consents")
+      .select("consented_at")
+      .eq("school_id", schoolId)
+      .eq("user_id", userId)
+      .is("revoked_at", null)
+      .maybeSingle();
+    const row = required(data, error);
+    return {
+      consented: !!row,
+      consentedAt: row ? new Date(row.consented_at) : null,
+    };
+  }
+
+  async grantSchoolPerformanceConsent(
+    schoolId: string,
+    userId: string,
+    consentVersion: string,
+  ): Promise<SchoolPerformanceConsentStatus> {
+    const { data, error } = await this.client.rpc("grant_school_performance_consent", {
+      p_school_id: schoolId,
+      p_user_id: userId,
+      p_consent_version: consentVersion,
+    });
+    const result = required(data, error);
+    const row = Array.isArray(result) ? result[0] : result;
+    if (!row || typeof row.consented_at !== "string") {
+      throw new Error("School performance consent could not be recorded");
+    }
+    return { consented: true, consentedAt: new Date(row.consented_at) };
+  }
+
+  async revokeSchoolPerformanceConsent(
+    schoolId: string,
+    userId: string,
+  ): Promise<SchoolPerformanceConsentStatus> {
+    const { error } = await this.client
+      .from("school_performance_consents")
+      .update({ revoked_at: new Date().toISOString() })
+      .eq("school_id", schoolId)
+      .eq("user_id", userId)
+      .is("revoked_at", null);
+    if (error) throw new Error(error.message);
+    return { consented: false, consentedAt: null };
+  }
+
+  async getSchoolPerformanceReport(
+    schoolId: string,
+    requesterId: string,
+    page = 0,
+  ): Promise<SchoolPerformanceReport> {
+    const requesterMembership = await this.getSchoolMembership(schoolId, requesterId);
+    if (requesterMembership?.role !== "school_admin") {
+      throw new Error("School administrator access required");
+    }
+
+    const { data: membershipRows, error: membershipsError } = await this.client
+      .from("school_memberships")
+      .select("user_id, profiles!school_memberships_user_id_fkey(full_name)")
+      .eq("school_id", schoolId)
+      .eq("role", "student")
+      .eq("status", "active")
+      .order("joined_at", { ascending: true })
+      .returns<DatabaseRow[]>();
+    const memberships = required(membershipRows, membershipsError) ?? [];
+    if (memberships.length === 0) return { students: [], page, hasMore: false };
+
+    const userIds = memberships.map((row) => row.user_id as string);
+    const { data: consentRows, error: consentsError } = await this.client
+      .from("school_performance_consents")
+      .select("user_id, consented_at")
+      .eq("school_id", schoolId)
+      .is("revoked_at", null)
+      .in("user_id", userIds)
+      .returns<DatabaseRow[]>();
+    const consents = required(consentRows, consentsError) ?? [];
+    const consentByUserId = new Map(
+      consents.map((row) => [row.user_id as string, new Date(row.consented_at)]),
+    );
+    const students: SchoolStudentPerformance[] = memberships.map((row) => {
+      const profile = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+      return {
+        userId: row.user_id,
+        fullName: profile?.full_name ?? "Student",
+        consentedAt: consentByUserId.get(row.user_id) ?? null,
+        quizAttempts: [],
+        cbtAttempts: [],
+        projectSubmissions: [],
+      };
+    });
+    const consentedUserIds = students
+      .filter((student) => student.consentedAt)
+      .map((student) => student.userId);
+    if (consentedUserIds.length === 0) {
+      return { students: students.sort((a, b) => a.fullName.localeCompare(b.fullName)), page, hasMore: false };
+    }
+
+    const offset = page * SCHOOL_PERFORMANCE_REPORT_PAGE_SIZE;
+    const pageEnd = offset + SCHOOL_PERFORMANCE_REPORT_PAGE_SIZE;
+    const [quizAttemptsResult, cbtAttemptsResult, projectsResult] = await Promise.all([
+      this.client
+        .from("quiz_attempts")
+        .select("id, user_id, quiz_id, score, total_questions, passed, attempted_at")
+        .in("user_id", consentedUserIds)
+        .order("attempted_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(offset, pageEnd)
+        .returns<DatabaseRow[]>(),
+      this.client
+        .from("cbt_attempts")
+        .select("id, user_id, exam_type, mode, selections, status, score, started_at, submitted_at")
+        .in("user_id", consentedUserIds)
+        .in("status", ["submitted", "expired"])
+        .not("score", "is", null)
+        .order("started_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(offset, pageEnd)
+        .returns<DatabaseRow[]>(),
+      this.client
+        .from("projects")
+        .select("id, user_id, course_id, title, status, submitted_at")
+        .in("user_id", consentedUserIds)
+        .order("submitted_at", { ascending: false })
+        .order("id", { ascending: false })
+        .range(offset, pageEnd)
+        .returns<DatabaseRow[]>(),
+    ]);
+    const quizAttemptPage = required(quizAttemptsResult.data, quizAttemptsResult.error) ?? [];
+    const cbtAttemptPage = required(cbtAttemptsResult.data, cbtAttemptsResult.error) ?? [];
+    const projectPage = required(projectsResult.data, projectsResult.error) ?? [];
+    const hasMore = [
+      quizAttemptPage.length,
+      cbtAttemptPage.length,
+      projectPage.length,
+    ].some((length) => length > SCHOOL_PERFORMANCE_REPORT_PAGE_SIZE);
+    const quizAttemptRows = quizAttemptPage.slice(0, SCHOOL_PERFORMANCE_REPORT_PAGE_SIZE);
+    const cbtAttemptRows = cbtAttemptPage.slice(0, SCHOOL_PERFORMANCE_REPORT_PAGE_SIZE);
+    const projectRows = projectPage.slice(0, SCHOOL_PERFORMANCE_REPORT_PAGE_SIZE);
+
+    const quizIds = Array.from(new Set(quizAttemptRows.map((row) => row.quiz_id as string)));
+    const { data: quizRows, error: quizzesError } = quizIds.length
+      ? await this.client.from("quizzes").select("id, module_id, title").in("id", quizIds).returns<DatabaseRow[]>()
+      : { data: [], error: null };
+    const quizzes = required(quizRows, quizzesError) ?? [];
+    const moduleIds = Array.from(new Set(quizzes.map((row) => row.module_id as string)));
+    const { data: moduleRows, error: modulesError } = moduleIds.length
+      ? await this.client.from("modules").select("id, course_id, title").in("id", moduleIds).returns<DatabaseRow[]>()
+      : { data: [], error: null };
+    const modules = required(moduleRows, modulesError) ?? [];
+    const courseIds = Array.from(new Set([
+      ...modules.map((row) => row.course_id as string),
+      ...projectRows.map((row) => row.course_id as string),
+    ]));
+    const { data: courseRows, error: coursesError } = courseIds.length
+      ? await this.client.from("courses").select("id, title").in("id", courseIds).returns<DatabaseRow[]>()
+      : { data: [], error: null };
+    const courses = required(courseRows, coursesError) ?? [];
+
+    const studentById = new Map(students.map((student) => [student.userId, student]));
+    const quizById = new Map(quizzes.map((quiz) => [quiz.id as string, quiz]));
+    const moduleById = new Map(modules.map((module) => [module.id as string, module]));
+    const courseById = new Map(courses.map((course) => [course.id as string, course]));
+
+    for (const row of quizAttemptRows) {
+      const quiz = quizById.get(row.quiz_id);
+      const module = quiz ? moduleById.get(quiz.module_id) : undefined;
+      const course = module ? courseById.get(module.course_id) : undefined;
+      const student = studentById.get(row.user_id);
+      if (!quiz || !module || !course || !student) continue;
+      student.quizAttempts.push({
+        id: row.id,
+        quizTitle: quiz.title,
+        moduleTitle: module.title,
+        courseTitle: course.title,
+        score: row.score,
+        totalQuestions: row.total_questions,
+        passed: row.passed,
+        attemptedAt: new Date(row.attempted_at),
+      });
+    }
+
+    for (const row of cbtAttemptRows) {
+      const student = studentById.get(row.user_id);
+      if (!student || typeof row.score !== "number") continue;
+      const selections = Array.isArray(row.selections) ? row.selections : [];
+      student.cbtAttempts.push({
+        id: row.id,
+        examType: row.exam_type ?? null,
+        mode: row.mode,
+        status: row.status,
+        score: row.score,
+        totalQuestions: selections.reduce(
+          (total: number, selection: DatabaseRow) => total + (Number(selection.questionCount) || 0),
+          0,
+        ),
+        startedAt: new Date(row.started_at),
+        submittedAt: row.submitted_at ? new Date(row.submitted_at) : null,
+      });
+    }
+
+    for (const row of projectRows) {
+      const student = studentById.get(row.user_id);
+      const course = courseById.get(row.course_id);
+      if (!student || !course) continue;
+      student.projectSubmissions.push({
+        id: row.id,
+        title: row.title,
+        courseTitle: course.title,
+        status: row.status,
+        submittedAt: new Date(row.submitted_at),
+      });
+    }
+
+    const { data: currentConsentRows, error: currentConsentsError } = await this.client
+      .from("school_performance_consents")
+      .select("user_id")
+      .eq("school_id", schoolId)
+      .is("revoked_at", null)
+      .in("user_id", consentedUserIds)
+      .returns<DatabaseRow[]>();
+    const currentConsentUserIds = new Set(
+      (required(currentConsentRows, currentConsentsError) ?? []).map((row) => row.user_id as string),
+    );
+    for (const student of students) {
+      if (student.consentedAt && !currentConsentUserIds.has(student.userId)) {
+        student.consentedAt = null;
+        student.quizAttempts = [];
+        student.cbtAttempts = [];
+        student.projectSubmissions = [];
+      }
+    }
+
+    return { students: students.sort((a, b) => a.fullName.localeCompare(b.fullName)), page, hasMore };
   }
 
   async createOrganizationPartnershipInterest(input: OrganizationPartnershipInterestInput) {

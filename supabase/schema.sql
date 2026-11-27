@@ -81,10 +81,89 @@ create table public.partnership_interests (
   follow_up_period text,
   additional_comments text,
   acknowledged boolean not null check (acknowledged),
-  submitted_at timestamptz not null default now()
+  submitted_at timestamptz not null default now(),
+  review_status text not null default 'pending' check (review_status in ('pending', 'approved')),
+  reviewed_at timestamptz,
+  reviewed_by uuid references public.profiles(id),
+  school_id uuid
 );
 
 create index idx_partnership_interests_submitted_at on public.partnership_interests(submitted_at desc);
+
+create table public.schools (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  address text not null,
+  city_or_lga text not null,
+  state text not null,
+  school_type text not null,
+  website_or_social_page text,
+  partnership_tier text not null default 'tier2' check (partnership_tier in ('tier2', 'tier3')),
+  status text not null default 'active' check (status in ('active', 'suspended')),
+  created_at timestamptz not null default now()
+);
+
+create index idx_schools_name on public.schools(lower(name));
+
+create table public.school_memberships (
+  id uuid primary key default gen_random_uuid(),
+  school_id uuid not null references public.schools(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  role text not null check (role in ('school_admin', 'teacher', 'student')),
+  status text not null default 'active' check (status in ('active', 'left', 'removed')),
+  invited_by uuid references public.profiles(id) on delete set null,
+  joined_at timestamptz not null default now(),
+  unique (school_id, user_id)
+);
+
+create index idx_school_memberships_user_active
+  on public.school_memberships(user_id, school_id) where status = 'active';
+create index idx_school_memberships_school_active
+  on public.school_memberships(school_id, role, user_id) where status = 'active';
+
+create table public.school_performance_consents (
+  id uuid primary key default gen_random_uuid(),
+  school_id uuid not null references public.schools(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  consent_version text not null,
+  consented_at timestamptz not null default now(),
+  revoked_at timestamptz
+);
+
+create unique index idx_school_performance_consents_active
+  on public.school_performance_consents(school_id, user_id) where revoked_at is null;
+
+create table public.school_join_codes (
+  id uuid primary key default gen_random_uuid(),
+  school_id uuid not null references public.schools(id) on delete cascade,
+  code_hash text not null unique,
+  created_by uuid not null references public.profiles(id),
+  expires_at timestamptz not null,
+  revoked_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index idx_school_join_codes_active
+  on public.school_join_codes(school_id, expires_at) where revoked_at is null;
+
+create table public.school_invitations (
+  id uuid primary key default gen_random_uuid(),
+  school_id uuid not null references public.schools(id) on delete cascade,
+  email text not null,
+  role text not null check (role in ('school_admin', 'teacher', 'student')),
+  token_hash text not null unique,
+  invited_by uuid not null references public.profiles(id),
+  expires_at timestamptz not null,
+  accepted_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index idx_school_invitations_pending
+  on public.school_invitations(school_id, lower(email), expires_at) where accepted_at is null;
+
+alter table public.partnership_interests
+  add constraint partnership_interests_school_id_fkey
+  foreign key (school_id) references public.schools(id);
 
 create index idx_course_enrollments_course on public.course_enrollments(course_id, enrolled_at);
 create index idx_course_enrollments_user on public.course_enrollments(user_id, enrolled_at);

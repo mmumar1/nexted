@@ -6,6 +6,15 @@ import {
   type UserCourse,
   type InsertUserCourse,
   type CourseEnrollment,
+  type School,
+  type SchoolMembership,
+  type SchoolWorkspace,
+  type SchoolMemberSummary,
+  type SchoolPerformanceConsentRecord,
+  type SchoolPerformanceConsentStatus,
+  type SchoolPerformanceReport,
+  SCHOOL_PERFORMANCE_CONSENT_VERSION,
+  SCHOOL_PERFORMANCE_REPORT_PAGE_SIZE,
   type Module,
   type InsertModule,
   type ModuleCompletion,
@@ -36,6 +45,7 @@ import {
 } from "../shared/schema.js";
 import type { PartnershipInterestInput } from "../shared/partnership-interest.js";
 import type { OrganizationPartnershipInterestInput } from "../shared/organization-partnership-interest.js";
+import type { SchoolMembershipRole } from "../shared/schools.js";
 import type { CourseImportPayload } from "../shared/course-import.js";
 import { randomUUID } from "crypto";
 import { SupabaseStorage } from "./supabase-storage.js";
@@ -142,6 +152,31 @@ export interface IStorage {
   // School partnership interest
   createPartnershipInterest(input: PartnershipInterestInput): Promise<void>;
   getPartnershipInterests(): Promise<PartnershipInterest[]>;
+  approveSchoolPartnership(interestId: string, reviewerId: string): Promise<School>;
+  getUserSchools(userId: string): Promise<SchoolWorkspace[]>;
+  getSchoolMembership(schoolId: string, userId: string): Promise<SchoolMembership | undefined>;
+  getSchoolMembers(schoolId: string): Promise<SchoolMemberSummary[]>;
+  createSchoolJoinCode(schoolId: string, createdBy: string, codeHash: string, expiresAt: Date): Promise<string>;
+  joinSchoolWithCode(codeHash: string, userId: string): Promise<SchoolMembership>;
+  createSchoolInvitation(
+    schoolId: string,
+    email: string,
+    role: SchoolMembershipRole,
+    invitedBy: string,
+    tokenHash: string,
+    expiresAt: Date,
+  ): Promise<void>;
+  acceptSchoolInvitation(tokenHash: string, userId: string): Promise<SchoolMembership>;
+  leaveSchool(schoolId: string, userId: string): Promise<boolean>;
+  removeSchoolMember(schoolId: string, userId: string): Promise<boolean>;
+  getSchoolPerformanceConsent(schoolId: string, userId: string): Promise<SchoolPerformanceConsentStatus>;
+  grantSchoolPerformanceConsent(
+    schoolId: string,
+    userId: string,
+    consentVersion: string,
+  ): Promise<SchoolPerformanceConsentStatus>;
+  revokeSchoolPerformanceConsent(schoolId: string, userId: string): Promise<SchoolPerformanceConsentStatus>;
+  getSchoolPerformanceReport(schoolId: string, requesterId: string, page?: number): Promise<SchoolPerformanceReport>;
   createOrganizationPartnershipInterest(input: OrganizationPartnershipInterestInput): Promise<void>;
   getOrganizationPartnershipInterests(): Promise<OrganizationPartnershipInterest[]>;
 }
@@ -166,6 +201,20 @@ export class MemStorage implements IStorage {
   private projects: Map<string, Project>;
   private partnershipInterests: Map<string, PartnershipInterest>;
   private organizationPartnershipInterests: Map<string, OrganizationPartnershipInterest>;
+  private schools: Map<string, School>;
+  private schoolMemberships: Map<string, SchoolMembership>;
+  private schoolPerformanceConsents: Map<string, SchoolPerformanceConsentRecord>;
+  private schoolJoinCodes: Map<string, { id: string; schoolId: string; codeHash: string; expiresAt: Date; revokedAt: Date | null }>;
+  private schoolInvitations: Map<string, {
+    id: string;
+    schoolId: string;
+    email: string;
+    role: SchoolMembershipRole;
+    tokenHash: string;
+    invitedBy: string;
+    expiresAt: Date;
+    acceptedAt: Date | null;
+  }>;
 
   constructor() {
     this.users = new Map();
@@ -187,6 +236,11 @@ export class MemStorage implements IStorage {
     this.projects = new Map();
     this.partnershipInterests = new Map();
     this.organizationPartnershipInterests = new Map();
+    this.schools = new Map();
+    this.schoolMemberships = new Map();
+    this.schoolPerformanceConsents = new Map();
+    this.schoolJoinCodes = new Map();
+    this.schoolInvitations = new Map();
 
     this.users.set("admin-local", {
       id: "admin-local",
@@ -1293,12 +1347,417 @@ export class MemStorage implements IStorage {
       ...input,
       id,
       submittedAt: new Date(),
+      reviewStatus: "pending",
+      reviewedAt: null,
+      reviewedBy: null,
+      schoolId: null,
     });
   }
 
   async getPartnershipInterests(): Promise<PartnershipInterest[]> {
     return Array.from(this.partnershipInterests.values())
       .sort((a, b) => b.submittedAt.getTime() - a.submittedAt.getTime());
+  }
+
+  async approveSchoolPartnership(interestId: string, reviewerId: string): Promise<School> {
+    const reviewer = await this.getUser(reviewerId);
+    if (!reviewer || !["admin", "super_admin", "superadmin"].includes(reviewer.role)) {
+      throw new Error("Administrator access required");
+    }
+    const application = this.partnershipInterests.get(interestId);
+    if (!application) throw new Error("School application not found");
+    if (application.schoolId) {
+      const existing = this.schools.get(application.schoolId);
+      if (existing) return existing;
+    }
+
+    const owner = await this.getUserByEmail(application.emailAddress);
+    if (!owner) {
+      throw new Error("The school contact must create a Learnpedia account before the application can be approved");
+    }
+
+    const school: School = {
+      id: randomUUID(),
+      name: application.schoolName,
+      address: application.schoolAddress,
+      cityOrLga: application.cityOrLga,
+      state: application.state,
+      schoolType: application.schoolType,
+      websiteOrSocialPage: application.websiteOrSocialPage,
+      partnershipTier: "tier2",
+      status: "active",
+      createdAt: new Date(),
+    };
+    this.schools.set(school.id, school);
+    const membership: SchoolMembership = {
+      id: randomUUID(),
+      schoolId: school.id,
+      userId: owner.id,
+      role: "school_admin",
+      status: "active",
+      invitedBy: reviewerId,
+      joinedAt: new Date(),
+    };
+    this.schoolMemberships.set(`${school.id}:${owner.id}`, membership);
+    this.partnershipInterests.set(interestId, {
+      ...application,
+      reviewStatus: "approved",
+      reviewedAt: new Date(),
+      reviewedBy: reviewerId,
+      schoolId: school.id,
+    });
+    return school;
+  }
+
+  async getUserSchools(userId: string): Promise<SchoolWorkspace[]> {
+    return Array.from(this.schoolMemberships.values())
+      .filter((membership) => membership.userId === userId && membership.status === "active")
+      .flatMap((membership) => {
+        const school = this.schools.get(membership.schoolId);
+        return school ? [{
+          id: school.id,
+          name: school.name,
+          cityOrLga: school.cityOrLga,
+          state: school.state,
+          partnershipTier: school.partnershipTier,
+          status: school.status,
+          role: membership.role,
+          joinedAt: membership.joinedAt,
+        }] : [];
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  async getSchoolMembership(schoolId: string, userId: string): Promise<SchoolMembership | undefined> {
+    const membership = this.schoolMemberships.get(`${schoolId}:${userId}`);
+    return membership?.status === "active" ? membership : undefined;
+  }
+
+  async getSchoolMembers(schoolId: string): Promise<SchoolMemberSummary[]> {
+    return Array.from(this.schoolMemberships.values())
+      .filter((membership) => membership.schoolId === schoolId && membership.status === "active")
+      .flatMap((membership) => {
+        const user = this.users.get(membership.userId);
+        return user ? [{
+          userId: user.id,
+          email: user.email,
+          fullName: user.fullName,
+          role: membership.role,
+          status: membership.status,
+          joinedAt: membership.joinedAt,
+        }] : [];
+      })
+      .sort((a, b) => a.fullName.localeCompare(b.fullName));
+  }
+
+  async createSchoolJoinCode(
+    schoolId: string,
+    _createdBy: string,
+    codeHash: string,
+    expiresAt: Date,
+  ): Promise<string> {
+    if (!this.schools.has(schoolId)) throw new Error("School not found");
+    for (const [hash, code] of Array.from(this.schoolJoinCodes.entries())) {
+      if (code.schoolId === schoolId && !code.revokedAt) {
+        this.schoolJoinCodes.set(hash, { ...code, revokedAt: new Date() });
+      }
+    }
+    const id = randomUUID();
+    this.schoolJoinCodes.set(codeHash, { id, schoolId, codeHash, expiresAt, revokedAt: null });
+    return id;
+  }
+
+  async joinSchoolWithCode(codeHash: string, userId: string): Promise<SchoolMembership> {
+    const code = this.schoolJoinCodes.get(codeHash);
+    if (!code || code.revokedAt || code.expiresAt <= new Date()) {
+      throw new Error("This school code is invalid, expired, or revoked");
+    }
+    const school = this.schools.get(code.schoolId);
+    if (!school || school.status !== "active") throw new Error("This school is not currently accepting members");
+    if (!this.users.has(userId)) throw new Error("User not found");
+    const existing = this.schoolMemberships.get(`${school.id}:${userId}`);
+    if (existing?.status === "active") return existing;
+    const membership: SchoolMembership = {
+      id: randomUUID(),
+      schoolId: school.id,
+      userId,
+      role: "student",
+      status: "active",
+      invitedBy: null,
+      joinedAt: new Date(),
+    };
+    this.schoolMemberships.set(`${school.id}:${userId}`, membership);
+    return membership;
+  }
+
+  async createSchoolInvitation(
+    schoolId: string,
+    email: string,
+    role: SchoolMembershipRole,
+    invitedBy: string,
+    tokenHash: string,
+    expiresAt: Date,
+  ): Promise<void> {
+    if (!this.schools.has(schoolId)) throw new Error("School not found");
+    const id = randomUUID();
+    this.schoolInvitations.set(tokenHash, {
+      id,
+      schoolId,
+      email: email.toLowerCase(),
+      role,
+      tokenHash,
+      invitedBy,
+      expiresAt,
+      acceptedAt: null,
+    });
+  }
+
+  async acceptSchoolInvitation(tokenHash: string, userId: string): Promise<SchoolMembership> {
+    const invitation = this.schoolInvitations.get(tokenHash);
+    if (!invitation || invitation.acceptedAt || invitation.expiresAt <= new Date()) {
+      throw new Error("This school invitation is invalid, expired, or already used");
+    }
+    const user = this.users.get(userId);
+    if (!user || user.email.toLowerCase() !== invitation.email) {
+      throw new Error("Sign in with the email address that received this invitation");
+    }
+    const school = this.schools.get(invitation.schoolId);
+    if (!school || school.status !== "active") throw new Error("This school is not currently accepting members");
+    if (this.schoolMemberships.get(`${school.id}:${userId}`)?.status === "active") {
+      throw new Error("You are already an active member of this school");
+    }
+    const membership: SchoolMembership = {
+      id: randomUUID(),
+      schoolId: school.id,
+      userId,
+      role: invitation.role,
+      status: "active",
+      invitedBy: invitation.invitedBy,
+      joinedAt: new Date(),
+    };
+    this.schoolMemberships.set(`${school.id}:${userId}`, membership);
+    this.schoolInvitations.set(tokenHash, { ...invitation, acceptedAt: new Date() });
+    return membership;
+  }
+
+  async leaveSchool(schoolId: string, userId: string): Promise<boolean> {
+    const key = `${schoolId}:${userId}`;
+    const membership = this.schoolMemberships.get(key);
+    if (!membership || membership.status !== "active") return false;
+    this.schoolMemberships.set(key, { ...membership, status: "left" });
+    this.revokeActiveSchoolPerformanceConsent(schoolId, userId);
+    return true;
+  }
+
+  async removeSchoolMember(schoolId: string, userId: string): Promise<boolean> {
+    const key = `${schoolId}:${userId}`;
+    const membership = this.schoolMemberships.get(key);
+    if (!membership || membership.status !== "active") return false;
+    this.schoolMemberships.set(key, { ...membership, status: "removed" });
+    this.revokeActiveSchoolPerformanceConsent(schoolId, userId);
+    return true;
+  }
+
+  private revokeActiveSchoolPerformanceConsent(schoolId: string, userId: string) {
+    const revokedAt = new Date();
+    for (const [id, consent] of Array.from(this.schoolPerformanceConsents.entries())) {
+      if (consent.schoolId === schoolId && consent.userId === userId && !consent.revokedAt) {
+        this.schoolPerformanceConsents.set(id, { ...consent, revokedAt });
+      }
+    }
+  }
+
+  async getSchoolPerformanceConsent(
+    schoolId: string,
+    userId: string,
+  ): Promise<SchoolPerformanceConsentStatus> {
+    const consent = Array.from(this.schoolPerformanceConsents.values()).find(
+      (record) => record.schoolId === schoolId && record.userId === userId && !record.revokedAt,
+    );
+    return { consented: !!consent, consentedAt: consent?.consentedAt ?? null };
+  }
+
+  async grantSchoolPerformanceConsent(
+    schoolId: string,
+    userId: string,
+    consentVersion: string,
+  ): Promise<SchoolPerformanceConsentStatus> {
+    if (consentVersion !== SCHOOL_PERFORMANCE_CONSENT_VERSION) {
+      throw new Error("Unsupported school performance consent version");
+    }
+    const membership = this.schoolMemberships.get(`${schoolId}:${userId}`);
+    const user = this.users.get(userId);
+    const school = this.schools.get(schoolId);
+    if (
+      !membership
+      || membership.status !== "active"
+      || membership.role !== "student"
+      || user?.role !== "student"
+      || school?.status !== "active"
+    ) {
+      throw new Error("An active student school membership is required to consent");
+    }
+
+    const existing = Array.from(this.schoolPerformanceConsents.values()).find(
+      (record) => record.schoolId === schoolId && record.userId === userId && !record.revokedAt,
+    );
+    if (existing) return { consented: true, consentedAt: existing.consentedAt };
+
+    const consent: SchoolPerformanceConsentRecord = {
+      id: randomUUID(),
+      schoolId,
+      userId,
+      consentVersion,
+      consentedAt: new Date(),
+      revokedAt: null,
+    };
+    this.schoolPerformanceConsents.set(consent.id, consent);
+    return { consented: true, consentedAt: consent.consentedAt };
+  }
+
+  async revokeSchoolPerformanceConsent(
+    schoolId: string,
+    userId: string,
+  ): Promise<SchoolPerformanceConsentStatus> {
+    this.revokeActiveSchoolPerformanceConsent(schoolId, userId);
+    return { consented: false, consentedAt: null };
+  }
+
+  async getSchoolPerformanceReport(
+    schoolId: string,
+    requesterId: string,
+    page = 0,
+  ): Promise<SchoolPerformanceReport> {
+    const requesterMembership = await this.getSchoolMembership(schoolId, requesterId);
+    if (requesterMembership?.role !== "school_admin") {
+      throw new Error("School administrator access required");
+    }
+
+    const studentMemberships = Array.from(this.schoolMemberships.values())
+      .filter((membership) =>
+        membership.schoolId === schoolId
+        && membership.status === "active"
+        && membership.role === "student",
+      );
+
+    const students = studentMemberships.flatMap((membership) => {
+      const user = this.users.get(membership.userId);
+      if (!user) return [];
+      const consent = Array.from(this.schoolPerformanceConsents.values()).find(
+        (record) =>
+          record.schoolId === schoolId
+          && record.userId === user.id
+          && !record.revokedAt,
+      );
+      const canShare = !!consent;
+
+      const quizAttempts = canShare
+        ? Array.from(this.quizAttempts.values()).flatMap((attempt) => {
+          if (attempt.userId !== user.id) return [];
+          const quiz = this.quizzes.get(attempt.quizId);
+          const module = quiz ? this.modules.get(quiz.moduleId) : undefined;
+          const course = module ? this.courses.get(module.courseId) : undefined;
+          if (!quiz || !module || !course) return [];
+          return [{
+            id: attempt.id,
+            quizTitle: quiz.title,
+            moduleTitle: module.title,
+            courseTitle: course.title,
+            score: attempt.score,
+            totalQuestions: attempt.totalQuestions,
+            passed: attempt.passed,
+            attemptedAt: attempt.attemptedAt,
+          }];
+        }).sort((a, b) => b.attemptedAt.getTime() - a.attemptedAt.getTime())
+        : [];
+
+      const cbtAttempts = canShare
+        ? Array.from(this.cbtAttempts.values())
+          .filter((attempt) =>
+            attempt.userId === user.id
+            && attempt.score !== null
+            && attempt.status !== "in_progress",
+          )
+          .map((attempt) => ({
+            id: attempt.id,
+            examType: attempt.examType,
+            mode: attempt.mode,
+            status: attempt.status,
+            score: attempt.score!,
+            totalQuestions: attempt.questions.length,
+            startedAt: attempt.startedAt,
+            submittedAt: attempt.submittedAt,
+          }))
+          .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime())
+        : [];
+
+      const projectSubmissions = canShare
+        ? Array.from(this.projects.values()).flatMap((project) => {
+          if (project.userId !== user.id) return [];
+          const course = this.courses.get(project.courseId);
+          if (!course) return [];
+          return [{
+            id: project.id,
+            title: project.title,
+            courseTitle: course.title,
+            status: project.status,
+            submittedAt: project.submittedAt,
+          }];
+        }).sort((a, b) => b.submittedAt.getTime() - a.submittedAt.getTime())
+        : [];
+
+      return [{
+        userId: user.id,
+        fullName: user.fullName,
+        consentedAt: consent?.consentedAt ?? null,
+        quizAttempts,
+        cbtAttempts,
+        projectSubmissions,
+      }];
+    }).sort((a, b) => a.fullName.localeCompare(b.fullName));
+
+    const offset = page * SCHOOL_PERFORMANCE_REPORT_PAGE_SIZE;
+    const quizRows = students.flatMap((student) =>
+      student.quizAttempts.map((attempt) => ({ userId: student.userId, attempt })),
+    ).sort((a, b) =>
+      b.attempt.attemptedAt.getTime() - a.attempt.attemptedAt.getTime()
+      || b.attempt.id.localeCompare(a.attempt.id),
+    );
+    const cbtRows = students.flatMap((student) =>
+      student.cbtAttempts.map((attempt) => ({ userId: student.userId, attempt })),
+    ).sort((a, b) =>
+      b.attempt.startedAt.getTime() - a.attempt.startedAt.getTime()
+      || b.attempt.id.localeCompare(a.attempt.id),
+    );
+    const projectRows = students.flatMap((student) =>
+      student.projectSubmissions.map((submission) => ({ userId: student.userId, submission })),
+    ).sort((a, b) =>
+      b.submission.submittedAt.getTime() - a.submission.submittedAt.getTime()
+      || b.submission.id.localeCompare(a.submission.id),
+    );
+    const hasMore = [
+      quizRows.length,
+      cbtRows.length,
+      projectRows.length,
+    ].some((length) => length > offset + SCHOOL_PERFORMANCE_REPORT_PAGE_SIZE);
+
+    for (const student of students) {
+      student.quizAttempts = [];
+      student.cbtAttempts = [];
+      student.projectSubmissions = [];
+    }
+
+    for (const { userId, attempt } of quizRows.slice(offset, offset + SCHOOL_PERFORMANCE_REPORT_PAGE_SIZE)) {
+      students.find((student) => student.userId === userId)?.quizAttempts.push(attempt);
+    }
+    for (const { userId, attempt } of cbtRows.slice(offset, offset + SCHOOL_PERFORMANCE_REPORT_PAGE_SIZE)) {
+      students.find((student) => student.userId === userId)?.cbtAttempts.push(attempt);
+    }
+    for (const { userId, submission } of projectRows.slice(offset, offset + SCHOOL_PERFORMANCE_REPORT_PAGE_SIZE)) {
+      students.find((student) => student.userId === userId)?.projectSubmissions.push(submission);
+    }
+
+    return { students, page, hasMore };
   }
 
   async createOrganizationPartnershipInterest(input: OrganizationPartnershipInterestInput): Promise<void> {

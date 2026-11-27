@@ -14,33 +14,47 @@ This folder contains the starting database schema and row-level security setup f
 - `cbt-question-bank-migration.sql`: add the CBT question bank, student attempts, and answer storage.
 - `cbt-exam-topics-migration.sql`: add JAMB/UTME or WAEC/NECO categories and topics to the CBT bank.
 - `events-notifications-migration.sql`: add staff-managed events, student RSVPs, and in-app event notifications.
+- `migrations/20260616000000_course_messaging.sql`: add instructor-student course messaging to an existing database that does not already have those tables.
 - `migrations/20261103000000_course_enrollments.sql`: separate learner enrollment from content access and preserve historical course activity.
 - `migrations/20261107000000_school_partnership_interests.sql`: store school partnership interest submissions with access limited to the server service role.
 - `migrations/20261110000000_organization_partnership_interests.sql`: store non-school organization applications separately, with access limited to the server service role.
 - `migrations/20261112000000_bulk_course_import.sql`: create course drafts and nested modules/lessons atomically from a validated Word import.
 - `migrations/20261113000000_append_course_import.sql`: append validated Word-import modules atomically to an existing course.
 - `migrations/20261114000000_instructor_activity_course_updates.sql`: record staff sign-ins and refresh course update timestamps when modules change.
+- `migrations/20261127000000_school_partnerships_and_memberships.sql`: create school workspaces, school-scoped roles, multi-school affiliations, expiring invite links and join codes, and the admin approval flow for school applications.
+- `migrations/20261127100000_school_performance_reporting.sql`: add per-school student consent, revoke it when membership ends, and enable consent-filtered performance reporting.
 
 ## Recommended Supabase setup
 
 1. Create a new Supabase project.
 2. Open the SQL editor and run `schema.sql` first.
 3. Run `rls.sql` second.
+   - The baseline schema already includes course messaging. Do not run `migrations/20260616000000_course_messaging.sql` on top of this fresh schema; it is only for an existing database that lacks those tables.
 4. Run `migrations/20261103000000_course_enrollments.sql` to configure the enrollment/progress policies.
 5. Run `migrations/20261107000000_school_partnership_interests.sql` to enable the school partnership form and admin inbox.
 6. Run `migrations/20261110000000_organization_partnership_interests.sql` to enable applications from other organizations.
 7. Run `migrations/20261112000000_bulk_course_import.sql` to enable atomic bulk course draft creation.
 8. Run `migrations/20261113000000_append_course_import.sql` to enable appending modules to existing courses.
 9. Run `migrations/20261114000000_instructor_activity_course_updates.sql` to enable instructor login activity and course content update timestamps.
-10. Register one user in Learnpedia, promote that user's profile to `super_admin`, then run `seed.sql`.
-11. Add the following environment variables to your Vercel app/server:
+10. Run `migrations/20261127000000_school_partnerships_and_memberships.sql` after the school partnership interest migration to enable school workspaces and affiliations.
+11. Run `migrations/20261127100000_school_performance_reporting.sql` to enable school performance consent and reports.
+12. Register one user in Learnpedia, promote that user's profile to `super_admin`, then run `seed.sql`.
+13. Add the following environment variables to your Vercel app/server:
    - `SUPABASE_URL` and `SUPABASE_ANON_KEY` (or the legacy `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`)
    - `SUPABASE_SERVICE_ROLE_KEY`
    - `STRIPE_SECRET_KEY`
    - `PAYSTACK_SECRET_KEY`
-12. Restart the server after setting environment variables.
+14. Restart the server after setting environment variables.
 
 The public partner application page lets applicants choose either a school form or a separate other-organization form. Both save through server APIs into separate tables. Anonymous and regular authenticated clients have no direct table access; super admins can review both types in **Admin CMS → Partner applications**.
+
+After applying the school-workspace migration, a Learnpedia administrator can approve a school application once its contact email has a Learnpedia account. Approval creates an active Tier 2 school workspace and grants that account the school administrator role without changing its personal Learnpedia role. School admins can create expiring student join codes and email-bound invitation links for school admins, teachers, and students. Invited users must sign in with the invited email to accept; codes immediately create student affiliations. A new join code revokes the previous active code. Database access to school tables is restricted to the service role; API routes verify the authenticated user and school membership on each operation.
+
+Students can explicitly consent to share their past and future Learnpedia quiz scores, completed CBT scores, and project titles/statuses with a specific school. Consent is per-school and can be withdrawn; leaving or removal revokes it automatically. Withdrawal stops future access but cannot retract information already viewed by school staff. School administrators only receive results for active student members with current consent. Reports load 50 results per assessment category at a time, with a **Load more results** action for older records. Project links and descriptions are not included. This initial self-consent flow does not implement guardian authorization.
+
+School/group feed posts, external exam imports, and Tier 3 private courses are not yet included. School join-code and invitation links should be shared only with intended users.
+
+For safe browser testing, create accounts in a dedicated staging Supabase project and follow [`LOCAL_TEST_ACCOUNTS.md`](../LOCAL_TEST_ACCOUNTS.md). The in-memory sample accounts are not used by the running app.
 
 ## Instructor activity and course updates
 

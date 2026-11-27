@@ -100,7 +100,7 @@ declare
 begin
   if not exists (
     select 1 from public.profiles
-    where id = p_reviewer_id and role in ('admin', 'super_admin', 'superadmin')
+    where id = p_reviewer_id and role in ('admin', 'super_admin')
   ) then
     raise exception 'Administrator access required';
   end if;

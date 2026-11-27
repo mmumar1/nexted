@@ -23,6 +23,7 @@ This folder contains the starting database schema and row-level security setup f
 - `migrations/20261114000000_instructor_activity_course_updates.sql`: record staff sign-ins and refresh course update timestamps when modules change.
 - `migrations/20261127000000_school_partnerships_and_memberships.sql`: create school workspaces, school-scoped roles, multi-school affiliations, expiring invite links and join codes, and the admin approval flow for school applications.
 - `migrations/20261127100000_school_performance_reporting.sql`: add per-school student consent, revoke it when membership ends, and enable consent-filtered performance reporting.
+- `migrations/20261127110000_fix_school_approval_role_enum.sql`: fix school approval for the valid `app_role` enum values on databases that already applied the original school-workspace migration.
 
 ## Recommended Supabase setup
 
@@ -38,13 +39,16 @@ This folder contains the starting database schema and row-level security setup f
 9. Run `migrations/20261114000000_instructor_activity_course_updates.sql` to enable instructor login activity and course content update timestamps.
 10. Run `migrations/20261127000000_school_partnerships_and_memberships.sql` after the school partnership interest migration to enable school workspaces and affiliations.
 11. Run `migrations/20261127100000_school_performance_reporting.sql` to enable school performance consent and reports.
-12. Register one user in Learnpedia, promote that user's profile to `super_admin`, then run `seed.sql`.
-13. Add the following environment variables to your Vercel app/server:
+12. Run `migrations/20261127110000_fix_school_approval_role_enum.sql` to ensure the school approval RPC checks only valid platform roles. This is safe to run on a fresh setup as well.
+13. Register one user in Learnpedia, promote that user's profile to `super_admin`, then run `seed.sql`.
+14. Add the following environment variables to your Vercel app/server:
    - `SUPABASE_URL` and `SUPABASE_ANON_KEY` (or the legacy `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`)
    - `SUPABASE_SERVICE_ROLE_KEY`
    - `STRIPE_SECRET_KEY`
    - `PAYSTACK_SECRET_KEY`
-14. Restart the server after setting environment variables.
+15. Restart the server after setting environment variables.
+
+For a database that has already applied `20261127000000_school_partnerships_and_memberships.sql`, apply `20261127110000_fix_school_approval_role_enum.sql` to update the existing approval RPC. The original function compared the `app_role` enum to the unsupported value `superadmin`, causing PostgreSQL to reject school approvals with an enum error.
 
 The public partner application page lets applicants choose either a school form or a separate other-organization form. Both save through server APIs into separate tables. Anonymous and regular authenticated clients have no direct table access; super admins can review both types in **Admin CMS → Partner applications**.
 

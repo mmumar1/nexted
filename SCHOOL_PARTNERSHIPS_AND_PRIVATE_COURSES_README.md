@@ -1,6 +1,7 @@
 # Learnpedia School Partnerships and Private Courses
 
-**Status:** Tier 2 identity, affiliation, and consent-gated Learnpedia performance reporting implemented; other Tier 2 features, Tier 3, and pricing remain planned.
+**Status:** School identity, affiliations, and consent-gated platform performance reporting are implemented in code. They have not yet been validated against a staging Supabase project; the school migrations have not been applied to any database. Remaining Tier 2 features, Tier 3, and partnership billing are planned.
+
 **Scope:** School partnership tiers, school affiliation, community post audiences, student performance reporting, and school-exclusive courses.
 
 This README consolidates decisions from product discussions and distinguishes the current foundation from planned capabilities.
@@ -17,7 +18,7 @@ The current implementation provides:
 - Per-school student self-consent for sharing past and future Learnpedia quiz scores, completed CBT scores, and project titles/statuses with school administrators. Project links and descriptions are excluded.
 - Consent-filtered school performance reports, paged at 50 results per assessment category with an explicit load-more action. Withdrawal stops future access; leaving or removal revokes consent automatically. Information already viewed by school staff cannot be retracted.
 
-The current invitation flow creates a link for manual sharing; it does not send email. Verified roster enrollment, school posts, external exam imports, paid partnership lifecycle, and Tier 3 private courses are future phases. Apply both school migrations before deploying these APIs. The implemented consent flow follows the selected student self-consent rule; guardian authorization is not implemented.
+The school application approval flow does not yet include a formal school-document verification process. Invitations create links for manual sharing and do not send email. Verified roster enrollment, school posts, external exam imports, paid partnership lifecycle, and Tier 3 private courses are future phases. The code is on `main`, but the school migrations still need to be applied and tested in staging before production use. A follow-up migration corrects the school-approval RPC's invalid role-enum comparison; apply it to databases that already ran the original school migration. The implemented consent flow follows the selected student self-consent rule; guardian authorization is not implemented.
 
 ## Product model
 
@@ -30,6 +31,8 @@ A school partnership does not buy or transfer ownership of student accounts, and
 
 ## Partnership tiers
 
+These are the target product capabilities; they should not be read as a claim that every capability is currently available.
+
 | Tier | School capabilities | Student experience |
 |---|---|---|
 | **Tier 1 — Standard Learnpedia access** | No dedicated school profile, school workspace, school performance dashboard, or school-partner posting features. This is not a paid school partnership. | Individuals can use Learnpedia's normal learner experience and public community features. Access to subscription-gated public courses requires the student's own eligible learner subscription. |
@@ -41,7 +44,7 @@ Partnership pricing is intended to be a **flat annual fee**, not a per-student o
 ## School affiliation and personal accounts
 
 - Each learner has one personal Learnpedia account and may be affiliated with multiple schools at the same time.
-- A school affiliation can be established through an invitation, a school code, or a verified roster process.
+- Currently implemented affiliation methods are an invitation link or school code. Verified-roster enrollment is still planned.
 - The product must verify that the person adding a learner is authorized to act for the school.
 - A learner can leave a school or change affiliations without losing their Learnpedia account, subscriptions, course history, progress, quiz attempts, or other personal learning records.
 - Affiliation is not itself course enrollment or authorization for every school resource. In particular, Tier 3 course access requires a separate school-managed course roster grant.
@@ -89,42 +92,45 @@ Do not silently merge external exam scores with platform-generated results. Each
 
 ## Recommended implementation sequence
 
-These are sequencing recommendations for the remaining work.
+The foundation and the first reporting feature are implemented in code. The following work remains, in priority order.
 
-### Phase 0 — Product, policy, and data design
+### 1. Validate the existing foundation in staging — before production use
 
-- Define school verification, school-admin roles, staff membership, invitations, codes, roster verification, and affiliation removal.
-- Confirm student/guardian consent, age-appropriate privacy, school reporting scope, record retention, and audit requirements.
-- Decide whether Tier 2 and Tier 3 have different flat annual fees, renewal/grace-period behavior, and what happens to school data and private courses after non-renewal.
-- Decide the policies for removing a student from a school/course, historical reports, exports, and course progress retention.
-- Specify spreadsheet formats and validation rules for external exam results.
+- Create a dedicated staging Supabase project, configure the local app to use it, and create the test accounts in [`LOCAL_TEST_ACCOUNTS.md`](./LOCAL_TEST_ACCOUNTS.md). No staging project or test accounts have been set up yet.
+- Apply the existing-project migrations in order: school partnerships/memberships, then school performance reporting. The fresh-project path is documented in [`supabase/README.md`](./supabase/README.md).
+- Exercise the real Supabase RPCs, triggers, RLS/service-role grants, consent lifecycle, and report pagination. Current automated tests use `MemStorage`; they do not prove the SQL migrations or production Supabase authorization work.
+- Run browser-based positive and negative checks with at least two schools: invitation email-address binding, expired/replaced join codes, multiple affiliations, leave/removal, non-member access denial, per-school consent, consent withdrawal, and report visibility.
+- Only after staging passes, apply the migrations to the intended production database. Do not treat pushing the application code as applying database changes.
 
-### Phase 1 — School identity and affiliation (foundation implemented)
+### 2. Close school onboarding, privacy, and operations gaps
 
-- Implemented: create Tier 2 workspaces through admin approval and retain school application review state.
-- Implemented: school-scoped administrator/staff membership and student affiliations without replacing personal accounts.
-- Implemented: invitation and school-code enrollment paths, plus leaving/removal. Verified-roster enrollment and a durable audit trail remain outstanding.
-- Continue: add and test remaining school-data boundaries as reporting, posts, and private-course features are introduced.
+- Define and implement how Learnpedia verifies a school and confirms that its representatives are authorized. Admin approval currently creates an active school workspace but is not a complete document-verification workflow.
+- Add email delivery for school invitations, with delivery status and resend/revoke handling; invitations currently require the administrator to share the generated link manually.
+- Decide and implement verified-roster enrollment; it is not available yet.
+- Add an auditable history for school approvals, role changes, invitations, join-code lifecycle, membership changes, result imports, and consent events.
+- Decide whether guardian authorization is required for minors, and define age-appropriate consent, staff access limits, data retention, correction/export, and historical access policies before broad school use.
 
-### Phase 2 — Tier 2 partner operations (in progress)
+### 3. Complete Tier 2 partner operations
 
-- Add plan entitlements for school profiles, official school posts, performance reporting, and result processing.
-- Implemented: consent-gated reporting for platform quizzes, completed CBT tests, and project submission statuses.
-- Remaining: plan entitlements, official school posts, and a separate validated workflow for external exam uploads.
-- Add school-scoped feed audiences and posting permissions, along with moderation and reporting safeguards.
+- Build official school profiles and school-authored posts, plus server-enforced public/school/group feed audiences, moderation, blocking, and reporting safeguards.
+- Add a validated external-results import workflow (CSV/spreadsheet preview, row-level errors, duplicate detection, correction/review, source/scale/term metadata, and export controls). External results must remain distinguishable from Learnpedia quiz, CBT, and project records.
+- Implement the agreed flat annual partnership pricing after deciding Tier 2/Tier 3 price differences, payment, renewal, grace period, cancellation, downgrade/suspension, and data handling after expiry.
+- Connect partnership status to entitlements. Approval currently creates an active Tier 2 workspace; paid lifecycle and entitlement enforcement are not implemented.
+- Refine performance reporting policy: who can see individual results, audit access, record retention, and whether/when guardian consent is needed. The current report only includes platform quiz scores, completed CBT scores, and project titles/statuses for active students who consented.
 
-### Phase 3 — Tier 3 private courses (not yet implemented)
+### 4. Build Tier 3 school-exclusive courses
 
-- Add school ownership to courses and school-specific course management.
-- Add explicit authorized course rosters and server-enforced access checks for catalogs, course pages, lessons, media, progress, and enrollment.
-- Add the separate School courses destination and optionally a limited home-page preview.
-- Test boundary cases: subscribed students from another school, students affiliated with multiple schools, removed students, expired partnerships, and direct API requests.
+- Add school ownership to courses and school-scoped course management without changing public-course behavior.
+- Add explicit course rosters and enforce authorization in listings, search, APIs, lessons, media, enrollment, and progress—not only in the UI.
+- Add a distinct **School courses** area; a small home-page preview is optional and must not reveal unauthorized courses.
+- Define access and historical-progress behavior when a learner is removed from a course, leaves a school, or the partnership expires.
+- Test cross-school and subscription boundaries, multi-school learners, removed members, expired partnerships, and direct API requests.
 
-### Phase 4 — Pricing, operations, and scale
+### 5. Prepare for launch and scale
 
-- Launch with the agreed flat annual partner pricing once amounts and renewal rules are set.
-- Monitor school and learner activity, database and media usage, support load, and backup/recovery needs.
-- Revisit infrastructure costs using measured traffic and storage rather than student counts alone.
+- Complete staging and production migration runbooks, backups/rollback plans, support ownership, monitoring, and incident handling.
+- Re-test school boundaries after each feature that adds posts, imports, or private courses; the server uses a service-role Supabase client, so server authorization checks are essential.
+- Measure school usage and report-query load, then set operational limits and revisit infrastructure costs using measured traffic.
 
 ## Architecture considerations for this repository
 
@@ -132,7 +138,7 @@ The current application uses React/Vite, an Express API deployed through Vercel,
 
 Before multi-school launch:
 
-- Introduce explicit school, school-membership, school-plan/entitlement, post-audience, result-import, and private-course roster concepts.
+- School and school-membership concepts, school application approval, invitation/code affiliation, and consented performance reporting are implemented. School plans/entitlements, post audiences, external-result imports, and private-course rosters are not.
 - Decide whether school ownership belongs directly on course records or through a dedicated school-course relationship; preserve existing public-course behavior.
 - Enforce tenant and role authorization on every API operation. The server currently uses a Supabase service-role client for data access, so database RLS alone does not protect API calls made with that client; server authorization remains mandatory.
 - Use database constraints and indexes for school membership and course grants, and audit high-impact actions such as roster changes, result imports, and staff role changes.

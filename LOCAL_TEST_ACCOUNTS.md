@@ -38,6 +38,7 @@ School roles are separate from personal Learnpedia roles. Do not promote the tea
    - `supabase/migrations/20261114000000_instructor_activity_course_updates.sql`
    - `supabase/migrations/20261127000000_school_partnerships_and_memberships.sql`
    - `supabase/migrations/20261127100000_school_performance_reporting.sql`
+   - `supabase/migrations/20261127110000_fix_school_approval_role_enum.sql`
 
    The baseline `schema.sql` already creates the course-messaging tables, so do **not** also run `20260616000000_course_messaging.sql` on this fresh project.
 

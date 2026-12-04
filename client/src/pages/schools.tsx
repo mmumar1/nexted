@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { getSchoolAccessIssue, getSchoolApiErrorMessage } from "@/lib/school-errors";
 import { useAuth } from "@/lib/auth-context";
 import { SCHOOL_PLANS, type SchoolPlanId } from "@shared/school-plans";
 import type {
@@ -120,7 +121,12 @@ export default function SchoolsPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [joinCode, setJoinCode] = useState("");
-  const [selectedSchoolId, setSelectedSchoolId] = useState("");
+  const [selectedSchoolId, setSelectedSchoolId] = useState(
+    () => new URLSearchParams(window.location.search).get("schoolId") ?? "",
+  );
+  const [schoolPanel, setSchoolPanel] = useState<"overview" | "members" | "invitations" | "billing" | "performance" | "sharing">(
+    () => new URLSearchParams(window.location.search).get("section") === "billing" ? "billing" : "overview",
+  );
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("student");
   const [createdCode, setCreatedCode] = useState<CreatedSchoolJoinCode | null>(null);
@@ -156,10 +162,17 @@ export default function SchoolsPage() {
 
   const selectedSchool = schools.data?.find((school) => school.id === selectedSchoolId);
   const isSchoolAdmin = selectedSchool?.role === "school_admin";
+  const billing = useQuery<SchoolBilling>({
+    queryKey: ["/api/schools", selectedSchoolId, "billing"],
+    queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/billing`),
+    enabled: !!selectedSchoolId && isSchoolAdmin,
+    refetchInterval: (query) => query.state.data?.invoices.some((invoice) => invoice.status === "pending") ? 15_000 : false,
+  });
+  const hasActiveSchoolSubscription = !!billing.data?.entitlement;
   const members = useQuery<SchoolMemberSummary[]>({
     queryKey: ["/api/schools", selectedSchoolId, "members"],
     queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/members`),
-    enabled: !!selectedSchoolId && isSchoolAdmin,
+    enabled: !!selectedSchoolId && isSchoolAdmin && hasActiveSchoolSubscription,
   });
   const performanceReport = useInfiniteQuery({
     queryKey: ["/api/schools", selectedSchoolId, "performance"],
@@ -169,13 +182,7 @@ export default function SchoolsPage() {
       `/api/schools/${selectedSchoolId}/performance?page=${pageParam}`,
     ) as Promise<SchoolPerformanceReport>,
     getNextPageParam: (lastPage) => lastPage.hasMore ? lastPage.page + 1 : undefined,
-    enabled: !!selectedSchoolId && isSchoolAdmin,
-  });
-  const billing = useQuery<SchoolBilling>({
-    queryKey: ["/api/schools", selectedSchoolId, "billing"],
-    queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/billing`),
-    enabled: !!selectedSchoolId && isSchoolAdmin,
-    refetchInterval: (query) => query.state.data?.invoices.some((invoice) => invoice.status === "pending") ? 15_000 : false,
+    enabled: !!selectedSchoolId && isSchoolAdmin && hasActiveSchoolSubscription,
   });
   const performanceStudents = useMemo(
     () => mergePerformancePages(performanceReport.data?.pages ?? []),
@@ -199,7 +206,7 @@ export default function SchoolsPage() {
     },
     onError: (error: Error) => {
       acceptingToken.current = null;
-      toast({ title: "Could not accept school invitation", description: error.message, variant: "destructive" });
+      toast({ title: "Could not accept school invitation", description: getSchoolApiErrorMessage(error), variant: "destructive" });
     },
   });
 
@@ -216,7 +223,7 @@ export default function SchoolsPage() {
       await queryClient.invalidateQueries({ queryKey: ["/api/schools", user?.id] });
       toast({ title: "You joined the school", description: "Your Learnpedia account and learning history remain yours." });
     },
-    onError: (error: Error) => toast({ title: "Could not join school", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not join school", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const createJoinCode = useMutation({
@@ -225,7 +232,7 @@ export default function SchoolsPage() {
       setCreatedCode(code);
       toast({ title: "New student join code created", description: "Creating a new code replaces the previous active code." });
     },
-    onError: (error: Error) => toast({ title: "Could not create join code", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not create join code", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const createInvitation = useMutation({
@@ -238,13 +245,13 @@ export default function SchoolsPage() {
       setInviteEmail("");
       toast({ title: "Invitation created", description: "Share the invitation link with the named email address." });
     },
-    onError: (error: Error) => toast({ title: "Could not invite member", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not invite member", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const removeMember = useMutation({
     mutationFn: (userId: string) => apiRequest("DELETE", `/api/schools/${selectedSchoolId}/members/${userId}`),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/schools", selectedSchoolId, "members"] }),
-    onError: (error: Error) => toast({ title: "Could not remove member", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not remove member", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const leaveSchool = useMutation({
@@ -254,7 +261,7 @@ export default function SchoolsPage() {
       setSelectedSchoolId("");
       toast({ title: "School affiliation ended", description: "Your Learnpedia account and personal learning history were not deleted." });
     },
-    onError: (error: Error) => toast({ title: "Could not leave school", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not leave school", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const updatePerformanceConsent = useMutation({
@@ -273,7 +280,7 @@ export default function SchoolsPage() {
           : "This school can no longer view your shared performance.",
       });
     },
-    onError: (error: Error) => toast({ title: "Could not update performance sharing", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not update performance sharing", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const previewSchoolInvoice = useMutation({
@@ -285,7 +292,7 @@ export default function SchoolsPage() {
     onSuccess: (quote) => setBillingQuote(quote),
     onError: (error: Error) => {
       setBillingQuote(null);
-      toast({ title: "Could not calculate school invoice", description: error.message, variant: "destructive" });
+      toast({ title: "Could not calculate school invoice", description: getSchoolApiErrorMessage(error), variant: "destructive" });
     },
   });
 
@@ -304,7 +311,7 @@ export default function SchoolsPage() {
       toast({ title: "School term activated", description: "The coupon covered the full plan price." });
       setBillingQuote(null);
     },
-    onError: (error: Error) => toast({ title: "School checkout could not start", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "School checkout could not start", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const refreshSchoolInvoice = useMutation({
@@ -317,7 +324,7 @@ export default function SchoolsPage() {
       await queryClient.invalidateQueries({ queryKey: ["/api/schools", selectedSchoolId, "billing"] });
       toast({ title: "School payment status refreshed" });
     },
-    onError: (error: Error) => toast({ title: "Could not refresh payment status", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not refresh payment status", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const copyToClipboard = async (value: string, label: string) => {
@@ -414,6 +421,7 @@ export default function SchoolsPage() {
                     type="button"
                     onClick={() => {
                       setSelectedSchoolId(school.id);
+                      setSchoolPanel("overview");
                       setCreatedCode(null);
                       setCreatedInvitation(null);
                     }}
@@ -428,19 +436,32 @@ export default function SchoolsPage() {
 
             {selectedSchool && (
               <div className="space-y-6">
-                <Card>
-                  <CardHeader>
-                    <CardTitle>{selectedSchool.name}</CardTitle>
-                    <CardDescription>{selectedSchool.cityOrLga}, {selectedSchool.state} · Learning Partner</CardDescription>
-                  </CardHeader>
-                  <CardContent className="flex flex-wrap gap-3">
-                    <Button variant="outline" disabled={leaveSchool.isPending} onClick={() => leaveSchool.mutate()}>
-                      Leave school
+                <nav aria-label="School workspace sections" className="flex flex-wrap gap-2">
+                  <Button type="button" variant={schoolPanel === "overview" ? "default" : "outline"} aria-pressed={schoolPanel === "overview"} onClick={() => setSchoolPanel("overview")}>
+                    Overview
+                  </Button>
+                  {isStudentMember && (
+                    <Button type="button" variant={schoolPanel === "sharing" ? "default" : "outline"} aria-pressed={schoolPanel === "sharing"} onClick={() => setSchoolPanel("sharing")}>
+                      Performance sharing
                     </Button>
-                  </CardContent>
-                </Card>
+                  )}
+                </nav>
 
-                {isStudentMember && (
+                {schoolPanel === "overview" && (
+                  <Card>
+                    <CardHeader>
+                      <CardTitle>{selectedSchool.name}</CardTitle>
+                      <CardDescription>{selectedSchool.cityOrLga}, {selectedSchool.state} · Learning Partner</CardDescription>
+                    </CardHeader>
+                    <CardContent className="flex flex-wrap gap-3">
+                      <Button variant="outline" disabled={leaveSchool.isPending} onClick={() => leaveSchool.mutate()}>
+                        Leave school
+                      </Button>
+                    </CardContent>
+                  </Card>
+                )}
+
+                {isStudentMember && schoolPanel === "sharing" && (
                   <Card>
                     <CardHeader>
                       <CardTitle>Share your learning performance</CardTitle>
@@ -482,6 +503,22 @@ export default function SchoolsPage() {
 
                 {isSchoolAdmin && (
                   <>
+                    <nav aria-label="School administrator sections" className="flex flex-wrap gap-2">
+                      <Button type="button" variant={schoolPanel === "members" ? "default" : "outline"} aria-pressed={schoolPanel === "members"} onClick={() => setSchoolPanel("members")}>
+                        Members
+                      </Button>
+                      <Button type="button" variant={schoolPanel === "invitations" ? "default" : "outline"} aria-pressed={schoolPanel === "invitations"} onClick={() => setSchoolPanel("invitations")}>
+                        Invitations and join codes
+                      </Button>
+                      <Button type="button" variant={schoolPanel === "billing" ? "default" : "outline"} aria-pressed={schoolPanel === "billing"} onClick={() => setSchoolPanel("billing")}>
+                        Billing
+                      </Button>
+                      <Button type="button" variant={schoolPanel === "performance" ? "default" : "outline"} aria-pressed={schoolPanel === "performance"} onClick={() => setSchoolPanel("performance")}>
+                        Student performance
+                      </Button>
+                    </nav>
+
+                    {schoolPanel === "billing" && (
                     <Card>
                       <CardHeader>
                         <CardTitle>School subscription and billing</CardTitle>
@@ -495,6 +532,12 @@ export default function SchoolsPage() {
                           <div>
                             <p className="text-sm text-destructive">Could not load school billing information.</p>
                             <Button className="mt-2" size="sm" variant="outline" onClick={() => billing.refetch()}>Try again</Button>
+                          </div>
+                        )}
+                        {!billing.isLoading && !billing.isError && !billing.data?.entitlement && (
+                          <div role="status" className="rounded-md border border-amber-500/30 bg-amber-500/5 p-4 text-sm">
+                            <p className="font-semibold">There is no active school subscription.</p>
+                            <p className="mt-1 text-muted-foreground">Choose a plan below to renew access for this school. Learner subscriptions are separate.</p>
                           </div>
                         )}
                         {billing.data?.entitlement && (
@@ -626,7 +669,9 @@ export default function SchoolsPage() {
                         </div>
                       </CardContent>
                     </Card>
+                    )}
 
+                    {schoolPanel === "performance" && hasActiveSchoolSubscription && (
                     <Card>
                       <CardHeader>
                         <CardTitle>Student performance</CardTitle>
@@ -638,8 +683,13 @@ export default function SchoolsPage() {
                         {performanceReport.isLoading ? <p className="text-sm text-muted-foreground">Loading student performance…</p> : null}
                         {performanceReport.isError ? (
                           <div>
-                            <p className="text-sm text-destructive">Could not load student performance.</p>
-                            <Button className="mt-2" size="sm" variant="outline" onClick={() => performanceReport.refetch()}>Try again</Button>
+                            <p className="text-sm text-destructive">{getSchoolApiErrorMessage(performanceReport.error)}</p>
+                            <Button className="mt-2" size="sm" variant="outline" onClick={() => {
+                              if (getSchoolAccessIssue(performanceReport.error) === "subscription") setSchoolPanel("billing");
+                              else void performanceReport.refetch();
+                            }}>
+                              {getSchoolAccessIssue(performanceReport.error) === "subscription" ? "Manage billing" : "Try again"}
+                            </Button>
                           </div>
                         ) : null}
                         {!performanceReport.isLoading && !performanceReport.isError && !performanceStudents.length ? (
@@ -720,15 +770,20 @@ export default function SchoolsPage() {
                         )}
                         {performanceReport.isFetchNextPageError && (
                           <div>
-                            <p className="text-sm text-destructive">Could not load additional performance results.</p>
-                            <Button className="mt-2" size="sm" variant="outline" onClick={() => performanceReport.fetchNextPage()}>
-                              Try again
+                            <p className="text-sm text-destructive">{getSchoolApiErrorMessage(performanceReport.error)}</p>
+                            <Button className="mt-2" size="sm" variant="outline" onClick={() => {
+                              if (getSchoolAccessIssue(performanceReport.error) === "subscription") setSchoolPanel("billing");
+                              else void performanceReport.fetchNextPage();
+                            }}>
+                              {getSchoolAccessIssue(performanceReport.error) === "subscription" ? "Manage billing" : "Try again"}
                             </Button>
                           </div>
                         )}
                       </CardContent>
                     </Card>
+                    )}
 
+                    {schoolPanel === "members" && hasActiveSchoolSubscription && (
                     <Card>
                       <CardHeader>
                         <CardTitle className="flex items-center gap-2"><Users className="h-5 w-5" />School members</CardTitle>
@@ -738,8 +793,13 @@ export default function SchoolsPage() {
                         {members.isLoading ? <p className="text-sm text-muted-foreground">Loading members…</p> : null}
                         {members.isError ? (
                           <div>
-                            <p className="text-sm text-destructive">Could not load members.</p>
-                            <Button className="mt-2" size="sm" variant="outline" onClick={() => members.refetch()}>Try again</Button>
+                            <p className="text-sm text-destructive">{getSchoolApiErrorMessage(members.error)}</p>
+                            <Button className="mt-2" size="sm" variant="outline" onClick={() => {
+                              if (getSchoolAccessIssue(members.error) === "subscription") setSchoolPanel("billing");
+                              else void members.refetch();
+                            }}>
+                              {getSchoolAccessIssue(members.error) === "subscription" ? "Manage billing" : "Try again"}
+                            </Button>
                           </div>
                         ) : null}
                         {members.data?.map((member) => (
@@ -762,7 +822,10 @@ export default function SchoolsPage() {
                         ))}
                       </CardContent>
                     </Card>
+                    )}
 
+                    {schoolPanel === "invitations" && hasActiveSchoolSubscription && (
+                    <>
                     <Card>
                       <CardHeader>
                         <CardTitle className="flex items-center gap-2"><UserPlus className="h-5 w-5" />Invite a member</CardTitle>
@@ -832,6 +895,32 @@ export default function SchoolsPage() {
                         )}
                       </CardContent>
                     </Card>
+                    </>
+                    )}
+
+                    {(schoolPanel === "members" || schoolPanel === "invitations" || schoolPanel === "performance") && !hasActiveSchoolSubscription && (
+                      <Card>
+                        <CardHeader>
+                          <CardTitle>
+                            {billing.isLoading ? "Checking school subscription"
+                              : billing.isError ? "Could not verify school subscription"
+                                : "Renew the school subscription to continue"}
+                          </CardTitle>
+                          <CardDescription>
+                            {billing.isLoading
+                              ? "Please wait while we check the current school term."
+                              : billing.isError
+                                ? "Membership and performance access is temporarily unavailable until the school term can be verified."
+                                : "School members, invitations, and performance reports are available while the school has an active term."}
+                          </CardDescription>
+                        </CardHeader>
+                        <CardContent>
+                          {billing.isError
+                            ? <Button type="button" variant="outline" onClick={() => billing.refetch()}>Try again</Button>
+                            : <Button type="button" disabled={billing.isLoading} onClick={() => setSchoolPanel("billing")}>Open billing</Button>}
+                        </CardContent>
+                      </Card>
+                    )}
                   </>
                 )}
               </div>

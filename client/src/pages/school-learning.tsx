@@ -13,6 +13,7 @@ import { SchoolLearningResources } from "@/components/school/school-learning-res
 import { QuizMarkdownContent } from "@/components/quiz/quiz-markdown";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth-context";
+import { getSchoolAccessIssue, getSchoolApiErrorMessage } from "@/lib/school-errors";
 import { apiRequest } from "@/lib/queryClient";
 import type { LessonContentBlock } from "@shared/lesson-content";
 import type { CourseImportPayload } from "@shared/course-import";
@@ -112,6 +113,7 @@ export default function SchoolLearningPage() {
   const [selectedSchoolId, setSelectedSchoolId] = useState("");
   const [selectedCourseId, setSelectedCourseId] = useState("");
   const [selectedLessonId, setSelectedLessonId] = useState("");
+  const [activePanel, setActivePanel] = useState<"courses" | "create-course" | "resources">("courses");
   const [courseTitle, setCourseTitle] = useState("");
   const [courseDescription, setCourseDescription] = useState("");
   const [editingCourse, setEditingCourse] = useState(false);
@@ -156,30 +158,31 @@ export default function SchoolLearningPage() {
     enabled: !!selectedSchoolId && !!isSchoolStaff,
   });
   const isSchoolPro = capabilities.data?.plan === "pro";
+  const accessIssue = getSchoolAccessIssue(capabilities.error);
   const courses = useQuery<SchoolPrivateCourseSummary[]>({
     queryKey: ["/api/schools", selectedSchoolId, "learning", "courses"],
     queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/courses`),
-    enabled: !!selectedSchoolId,
+    enabled: !!selectedSchoolId && (!isSchoolStaff || capabilities.isSuccess),
   });
   const eligibleStudents = useQuery<EligibleStudent[]>({
     queryKey: ["/api/schools", selectedSchoolId, "learning", "students"],
     queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/students`),
-    enabled: !!selectedSchoolId && !!isSchoolStaff,
+    enabled: !!selectedSchoolId && !!isSchoolStaff && capabilities.isSuccess,
   });
   const schoolClasses = useQuery<SchoolClass[]>({
     queryKey: ["/api/schools", selectedSchoolId, "learning", "classes"],
     queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/classes`),
-    enabled: !!selectedSchoolId && !!isSchoolStaff,
+    enabled: !!selectedSchoolId && !!isSchoolStaff && capabilities.isSuccess,
   });
   const courseDetail = useQuery<SchoolCourseDetail>({
     queryKey: ["/api/schools", selectedSchoolId, "learning", "courses", selectedCourseId],
     queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}`),
-    enabled: !!selectedSchoolId && !!selectedCourseId,
+    enabled: !!selectedSchoolId && !!selectedCourseId && (!isSchoolStaff || capabilities.isSuccess),
   });
   const courseProgress = useQuery<SchoolCourseProgressReport>({
     queryKey: ["/api/schools", selectedSchoolId, "learning", "courses", selectedCourseId, "progress"],
     queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}/progress`),
-    enabled: !!selectedSchoolId && !!selectedCourseId && !!isSchoolStaff && !!isSchoolPro,
+    enabled: !!selectedSchoolId && !!selectedCourseId && !!isSchoolStaff && !!isSchoolPro && capabilities.isSuccess,
   });
 
   useEffect(() => {
@@ -274,7 +277,7 @@ export default function SchoolLearningPage() {
       setClassIds([]);
       toast({ title: "Private course created", description: "The course is available only to assigned students and classes." });
     },
-    onError: (error: Error) => toast({ title: "Could not create school course", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not create school course", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const invalidateSelectedCourse = async () => {
@@ -295,7 +298,7 @@ export default function SchoolLearningPage() {
       setEditingCourse(false);
       toast({ title: "Course details saved" });
     },
-    onError: (error: Error) => toast({ title: "Could not update course", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not update course", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const updateCourseStatus = useMutation({
@@ -308,7 +311,7 @@ export default function SchoolLearningPage() {
       await invalidateSelectedCourse();
       toast({ title: status === "archived" ? "Course archived" : "Course restored" });
     },
-    onError: (error: Error) => toast({ title: "Could not update course status", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not update course status", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const updateRoster = useMutation({
@@ -321,7 +324,7 @@ export default function SchoolLearningPage() {
       await invalidateSelectedCourse();
       toast({ title: "Course roster saved", description: "Removed students retain read access for the 28-day grace period." });
     },
-    onError: (error: Error) => toast({ title: "Could not update course roster", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not update course roster", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const updateClassTargets = useMutation({
@@ -334,7 +337,7 @@ export default function SchoolLearningPage() {
       await invalidateSelectedCourse();
       toast({ title: "Course class assignments saved", description: "Students added through a class keep read access for 28 days after leaving it." });
     },
-    onError: (error: Error) => toast({ title: "Could not update class assignments", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not update class assignments", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const updatePrivateModule = useMutation({
@@ -360,7 +363,7 @@ export default function SchoolLearningPage() {
       setModuleEditDraft(null);
       toast({ title: "Course module saved" });
     },
-    onError: (error: Error) => toast({ title: "Could not save module", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not save module", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const deletePrivateModule = useMutation({
@@ -374,7 +377,7 @@ export default function SchoolLearningPage() {
       setModuleEditDraft(null);
       toast({ title: "Course module deleted", description: "The selected module and its lessons were removed." });
     },
-    onError: (error: Error) => toast({ title: "Could not delete module", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not delete module", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const savePrivateQuiz = useMutation({
@@ -395,7 +398,7 @@ export default function SchoolLearningPage() {
       await invalidateSelectedCourse();
       toast({ title: "Lesson quiz saved", description: "Learners must pass the latest quiz revision to complete this lesson." });
     },
-    onError: (error: Error) => toast({ title: "Could not save quiz", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not save quiz", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const archivePrivateQuiz = useMutation({
@@ -410,7 +413,7 @@ export default function SchoolLearningPage() {
       await invalidateSelectedCourse();
       toast({ title: "Lesson quiz archived", description: "Learners may now complete this lesson without a quiz." });
     },
-    onError: (error: Error) => toast({ title: "Could not archive quiz", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not archive quiz", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const submitPrivateQuiz = useMutation({
@@ -426,7 +429,7 @@ export default function SchoolLearningPage() {
       setQuizResult(result);
       await invalidateSelectedCourse();
     },
-    onError: (error: Error) => toast({ title: "Could not submit quiz", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not submit quiz", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const completePrivateLesson = useMutation({
@@ -441,7 +444,7 @@ export default function SchoolLearningPage() {
       await invalidateSelectedCourse();
       toast({ title: "Lesson completed" });
     },
-    onError: (error: Error) => toast({ title: "Could not complete lesson", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not complete lesson", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const updateModule = (moduleId: string, update: Partial<DraftModule>) => {
@@ -538,7 +541,7 @@ export default function SchoolLearningPage() {
         </header>
 
         {schools.isLoading ? <p className="text-muted-foreground">Loading your schools…</p> : null}
-        {schools.error ? <p role="alert" className="text-sm text-destructive">{schools.error.message}</p> : null}
+        {schools.error ? <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(schools.error)}</p> : null}
         {!schools.isLoading && !schools.data?.length ? (
           <Card><CardContent className="py-8 text-center">
             <School className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
@@ -559,6 +562,7 @@ export default function SchoolLearningPage() {
                   onChange={(event) => {
                     setSelectedSchoolId(event.currentTarget.value);
                     setSelectedCourseId("");
+                    setActivePanel("courses");
                   }}
                 >
                   {schools.data.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}
@@ -566,16 +570,86 @@ export default function SchoolLearningPage() {
               </CardContent>
             </Card>
 
-            <SchoolLearningResources schoolId={selectedSchoolId} isStaff={!!isSchoolStaff} />
+            <nav aria-label="School learning screens" className="flex flex-wrap gap-2">
+              <Button type="button" variant={activePanel === "courses" ? "default" : "outline"} aria-pressed={activePanel === "courses"} onClick={() => setActivePanel("courses")}>
+                {isSchoolStaff ? "Private courses" : "My courses"}
+              </Button>
+              {isSchoolStaff && (
+                <>
+                  <Button type="button" variant={activePanel === "create-course" ? "default" : "outline"} aria-pressed={activePanel === "create-course"} onClick={() => setActivePanel("create-course")}>
+                    Create a course
+                  </Button>
+                  <Button type="button" variant={activePanel === "resources" ? "default" : "outline"} aria-pressed={activePanel === "resources"} onClick={() => setActivePanel("resources")}>
+                    Resources and classes
+                  </Button>
+                </>
+              )}
+              {!isSchoolStaff && (
+                <Button type="button" variant={activePanel === "resources" ? "default" : "outline"} aria-pressed={activePanel === "resources"} onClick={() => setActivePanel("resources")}>
+                  My resources
+                </Button>
+              )}
+            </nav>
 
-            {isSchoolStaff && capabilities.isLoading && (
-              <p className="text-sm text-muted-foreground">Checking school learning plan…</p>
-            )}
             {isSchoolStaff && capabilities.error && (
-              <p role="alert" className="text-sm text-destructive">{capabilities.error.message}</p>
+              <Card>
+                <CardHeader>
+                  <CardTitle>
+                    {accessIssue === "subscription" ? "School subscription inactive"
+                      : accessIssue === "pro" ? "School Pro is required"
+                        : accessIssue === "teacher-seat" ? "Teacher seat required"
+                          : accessIssue === "inactive-school" ? "School workspace inactive"
+                            : "Could not verify school access"}
+                  </CardTitle>
+                  <CardDescription>
+                    {accessIssue === "subscription"
+                      ? "Renew the school subscription to access school resources and staff tools."
+                      : accessIssue === "pro"
+                        ? "Private courses and course creation require an active School Pro term."
+                        : accessIssue === "teacher-seat"
+                          ? "Ask your school administrator to assign an active teacher seat."
+                          : accessIssue === "inactive-school"
+                            ? "Contact your school administrator to reactivate this workspace."
+                            : "We could not confirm your access right now. Please try again."}
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  {selectedSchool?.role === "school_admin" && accessIssue === "subscription" ? (
+                    <Button asChild><Link href={`/schools?schoolId=${selectedSchoolId}&section=billing`}>Manage school subscription</Link></Button>
+                  ) : accessIssue === null ? (
+                    <Button type="button" variant="outline" onClick={() => capabilities.refetch()}>Try again</Button>
+                  ) : null}
+                </CardContent>
+              </Card>
             )}
 
-            {isSchoolPro && (
+            {activePanel === "resources" && (!isSchoolStaff || capabilities.isSuccess) && (
+              <SchoolLearningResources
+                schoolId={selectedSchoolId}
+                isStaff={!!isSchoolStaff}
+                staffAccessReady={!isSchoolStaff || capabilities.isSuccess}
+              />
+            )}
+
+            {isSchoolStaff && activePanel === "create-course" && !isSchoolPro && !capabilities.error && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>{capabilities.isLoading ? "Checking school plan" : "School Pro is required"}</CardTitle>
+                  <CardDescription>
+                    {capabilities.isLoading
+                      ? "Confirming your school subscription before showing course tools."
+                      : "Creating and managing private courses requires an active School Pro term."}
+                  </CardDescription>
+                </CardHeader>
+                {!capabilities.isLoading && selectedSchool?.role === "school_admin" && (
+                  <CardContent>
+                    <Button asChild><Link href={`/schools?schoolId=${selectedSchoolId}&section=billing`}>View plans and billing</Link></Button>
+                  </CardContent>
+                )}
+              </Card>
+            )}
+
+            {isSchoolPro && activePanel === "create-course" && (
               <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2"><Plus className="h-5 w-5" />Create a private course</CardTitle>
@@ -641,7 +715,7 @@ export default function SchoolLearningPage() {
                   <fieldset className="space-y-2">
                     <legend className="text-sm font-semibold">Assign to individual students (optional)</legend>
                     {eligibleStudents.isLoading && <p className="text-sm text-muted-foreground">Loading eligible students…</p>}
-                    {eligibleStudents.error && <p className="text-sm text-destructive">{eligibleStudents.error.message}</p>}
+                    {eligibleStudents.error && <p className="text-sm text-destructive">{getSchoolApiErrorMessage(eligibleStudents.error)}</p>}
                     {!eligibleStudents.isLoading && !eligibleStudents.error && !eligibleStudents.data?.length && (
                       <p className="text-sm text-muted-foreground">No eligible students yet. Add members and assign student seats in My schools first.</p>
                     )}
@@ -657,7 +731,7 @@ export default function SchoolLearningPage() {
                   <fieldset className="space-y-2">
                     <legend className="text-sm font-semibold">Assign to classes (optional)</legend>
                     {schoolClasses.isLoading && <p className="text-sm text-muted-foreground">Loading classes…</p>}
-                    {schoolClasses.error && <p role="alert" className="text-sm text-destructive">{schoolClasses.error.message}</p>}
+                    {schoolClasses.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(schoolClasses.error)}</p>}
                     {!schoolClasses.isLoading && !schoolClasses.error && !schoolClasses.data?.some((schoolClass) => schoolClass.status === "active") && (
                       <p className="text-sm text-muted-foreground">Create an active school class before assigning a course to a class.</p>
                     )}
@@ -680,8 +754,23 @@ export default function SchoolLearningPage() {
               </Card>
             )}
 
+            {activePanel === "courses" && (
+              <>
             {courses.isLoading && <p className="text-muted-foreground">Loading private courses…</p>}
-            {courses.error && <p role="alert" className="text-sm text-destructive">{courses.error.message}</p>}
+            {courses.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(courses.error)}</p>}
+            {isSchoolStaff && capabilities.data?.plan === "basic" && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Private courses are a School Pro feature</CardTitle>
+                  <CardDescription>School Basic remains available for school resources and assignments. Upgrade to Pro for complete private courses.</CardDescription>
+                </CardHeader>
+                {selectedSchool?.role === "school_admin" && (
+                  <CardContent>
+                    <Button asChild><Link href={`/schools?schoolId=${selectedSchoolId}&section=billing`}>View plans and billing</Link></Button>
+                  </CardContent>
+                )}
+              </Card>
+            )}
             {!courses.isLoading && !courses.error && !courses.data?.length && (!isSchoolStaff || isSchoolPro) && (
               <Card><CardContent className="py-8 text-center text-muted-foreground">
                 <BookOpen className="mx-auto mb-3 h-8 w-8" />
@@ -755,7 +844,7 @@ export default function SchoolLearningPage() {
                   </CardHeader>
                   <CardContent>
                     {courseDetail.isLoading && <p className="text-sm text-muted-foreground">Loading course…</p>}
-                    {courseDetail.error && <p role="alert" className="text-sm text-destructive">{courseDetail.error.message}</p>}
+                    {courseDetail.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(courseDetail.error)}</p>}
                     {courseDetail.data && (
                       <div className="space-y-5">
                         {editingCourse && isSchoolStaff && (
@@ -778,7 +867,7 @@ export default function SchoolLearningPage() {
                           <fieldset className="space-y-3 rounded-lg border p-4">
                             <legend className="px-1 text-sm font-semibold">Assigned students</legend>
                             {eligibleStudents.isLoading && <p className="text-sm text-muted-foreground">Loading eligible students…</p>}
-                            {eligibleStudents.error && <p role="alert" className="text-sm text-destructive">{eligibleStudents.error.message}</p>}
+                            {eligibleStudents.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(eligibleStudents.error)}</p>}
                             {!eligibleStudents.isLoading && !eligibleStudents.error && !eligibleStudents.data?.length && (
                               <p className="text-sm text-muted-foreground">No eligible students. Assign student seats in My schools first.</p>
                             )}
@@ -804,7 +893,7 @@ export default function SchoolLearningPage() {
                           <fieldset className="space-y-3 rounded-lg border p-4">
                             <legend className="px-1 text-sm font-semibold">Assigned classes</legend>
                             {schoolClasses.isLoading && <p className="text-sm text-muted-foreground">Loading classes…</p>}
-                            {schoolClasses.error && <p role="alert" className="text-sm text-destructive">{schoolClasses.error.message}</p>}
+                            {schoolClasses.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(schoolClasses.error)}</p>}
                             {!schoolClasses.isLoading && !schoolClasses.error && !schoolClasses.data?.length && (
                               <p className="text-sm text-muted-foreground">Create a school class before assigning courses by class.</p>
                             )}
@@ -835,7 +924,7 @@ export default function SchoolLearningPage() {
                           <section className="space-y-3 rounded-lg border p-4">
                             <h3 className="font-semibold">Student progress</h3>
                             {courseProgress.isLoading && <p className="text-sm text-muted-foreground">Loading student progress…</p>}
-                            {courseProgress.error && <p role="alert" className="text-sm text-destructive">{courseProgress.error.message}</p>}
+                            {courseProgress.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(courseProgress.error)}</p>}
                             {!courseProgress.isLoading && !courseProgress.error && !courseProgress.data?.students.length && (
                               <p className="text-sm text-muted-foreground">No currently assigned students have progress to report.</p>
                             )}
@@ -1204,6 +1293,8 @@ export default function SchoolLearningPage() {
                   </CardContent>
                 </Card>
               </div>
+            )}
+              </>
             )}
           </>
         )}

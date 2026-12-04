@@ -5,8 +5,10 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { QuizMarkdownContent } from "@/components/quiz/quiz-markdown";
+import { getSchoolApiErrorMessage } from "@/lib/school-errors";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import type { SchoolClass } from "@shared/school-classes";
@@ -20,6 +22,7 @@ interface EligibleStudent {
 interface SchoolLearningResourcesProps {
   schoolId: string;
   isStaff: boolean;
+  staffAccessReady: boolean;
 }
 
 async function encodePdf(file: File): Promise<string> {
@@ -37,7 +40,7 @@ function formatDueDate(value: string | null): string | null {
   return new Date(value).toLocaleString();
 }
 
-export function SchoolLearningResources({ schoolId, isStaff }: SchoolLearningResourcesProps) {
+export function SchoolLearningResources({ schoolId, isStaff, staffAccessReady }: SchoolLearningResourcesProps) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [type, setType] = useState<"material" | "assignment">("material");
@@ -58,17 +61,17 @@ export function SchoolLearningResources({ schoolId, isStaff }: SchoolLearningRes
   const resources = useQuery<SchoolLearningResource[]>({
     queryKey: ["/api/schools", schoolId, "learning", "resources"],
     queryFn: () => apiRequest("GET", `/api/schools/${schoolId}/learning/resources`),
-    enabled: !!schoolId,
+    enabled: !!schoolId && (!isStaff || staffAccessReady),
   });
   const students = useQuery<EligibleStudent[]>({
     queryKey: ["/api/schools", schoolId, "learning", "students"],
     queryFn: () => apiRequest("GET", `/api/schools/${schoolId}/learning/students`),
-    enabled: !!schoolId && isStaff,
+    enabled: !!schoolId && isStaff && staffAccessReady,
   });
   const classes = useQuery<SchoolClass[]>({
     queryKey: ["/api/schools", schoolId, "learning", "classes"],
     queryFn: () => apiRequest("GET", `/api/schools/${schoolId}/learning/classes`),
-    enabled: !!schoolId && isStaff,
+    enabled: !!schoolId && isStaff && staffAccessReady,
   });
 
   const createClass = useMutation({
@@ -81,7 +84,7 @@ export function SchoolLearningResources({ schoolId, isStaff }: SchoolLearningRes
       setClassName("");
       toast({ title: "Class created" });
     },
-    onError: (error: Error) => toast({ title: "Could not create class", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not create class", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const saveRoster = useMutation({
@@ -95,7 +98,7 @@ export function SchoolLearningResources({ schoolId, isStaff }: SchoolLearningRes
       setEditingClassId("");
       toast({ title: "Class roster updated" });
     },
-    onError: (error: Error) => toast({ title: "Could not update roster", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not update roster", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const setClassStatus = useMutation({
@@ -109,7 +112,7 @@ export function SchoolLearningResources({ schoolId, isStaff }: SchoolLearningRes
       await queryClient.invalidateQueries({ queryKey: ["/api/schools", schoolId, "learning", "resources"] });
       toast({ title: "Class status updated" });
     },
-    onError: (error: Error) => toast({ title: "Could not update class", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not update class", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const publish = useMutation({
@@ -135,7 +138,7 @@ export function SchoolLearningResources({ schoolId, isStaff }: SchoolLearningRes
       setClassIds([]);
       toast({ title: type === "assignment" ? "Assignment published" : "Learning material published" });
     },
-    onError: (error: Error) => toast({ title: "Could not publish resource", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not publish resource", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const setStatus = useMutation({
@@ -148,7 +151,7 @@ export function SchoolLearningResources({ schoolId, isStaff }: SchoolLearningRes
       await queryClient.invalidateQueries({ queryKey: ["/api/schools", schoolId, "learning", "resources"] });
       toast({ title: "Resource status updated" });
     },
-    onError: (error: Error) => toast({ title: "Could not update resource", description: error.message, variant: "destructive" }),
+    onError: (error: Error) => toast({ title: "Could not update resource", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const download = async (resourceId: string) => {
@@ -161,7 +164,7 @@ export function SchoolLearningResources({ schoolId, isStaff }: SchoolLearningRes
     } catch (error) {
       toast({
         title: "Could not download PDF",
-        description: error instanceof Error ? error.message : "The download failed.",
+        description: getSchoolApiErrorMessage(error),
         variant: "destructive",
       });
     }
@@ -183,6 +186,10 @@ export function SchoolLearningResources({ schoolId, isStaff }: SchoolLearningRes
       : [...current, studentId]);
   };
 
+  if (isStaff && !staffAccessReady) {
+    return <p role="status" className="text-sm text-muted-foreground">School access is being checked before loading resources and classes.</p>;
+  }
+
   return (
     <section className="space-y-5">
       <header>
@@ -192,6 +199,15 @@ export function SchoolLearningResources({ schoolId, isStaff }: SchoolLearningRes
         </p>
       </header>
 
+      <Tabs defaultValue={isStaff ? "classes" : "resources"} className="space-y-4">
+        <TabsList className="h-auto flex-wrap justify-start">
+          {isStaff && <TabsTrigger value="classes">Classes</TabsTrigger>}
+          {isStaff && <TabsTrigger value="publish">Publish resource</TabsTrigger>}
+          <TabsTrigger value="resources">{isStaff ? "Published resources" : "My resources"}</TabsTrigger>
+        </TabsList>
+
+        {isStaff && (
+          <TabsContent value="classes" className="mt-0">
       {isStaff && (
         <Card>
           <CardHeader>
@@ -207,7 +223,7 @@ export function SchoolLearningResources({ schoolId, isStaff }: SchoolLearningRes
               </Button>
             </div>
             {classes.isLoading && <p className="text-sm text-muted-foreground">Loading classes…</p>}
-            {classes.error && <p role="alert" className="text-sm text-destructive">{classes.error.message}</p>}
+            {classes.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(classes.error)}</p>}
             <div className="space-y-3">
               {classes.data?.map((schoolClass) => (
                 <div key={schoolClass.id} className="rounded-md border p-3">
@@ -264,7 +280,11 @@ export function SchoolLearningResources({ schoolId, isStaff }: SchoolLearningRes
           </CardContent>
         </Card>
       )}
+          </TabsContent>
+        )}
 
+        {isStaff && (
+          <TabsContent value="publish" className="mt-0">
       {isStaff && (
         <Card>
           <CardHeader>
@@ -318,7 +338,7 @@ export function SchoolLearningResources({ schoolId, isStaff }: SchoolLearningRes
             <fieldset className="space-y-2">
               <legend className="text-sm font-semibold">Assign to students</legend>
               {students.isLoading && <p className="text-sm text-muted-foreground">Loading eligible students…</p>}
-              {students.error && <p role="alert" className="text-sm text-destructive">{students.error.message}</p>}
+              {students.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(students.error)}</p>}
               {!students.isLoading && !students.error && !students.data?.length && (
                 <p className="text-sm text-muted-foreground">No eligible students. Add student seats in the school workspace first.</p>
               )}
@@ -334,7 +354,7 @@ export function SchoolLearningResources({ schoolId, isStaff }: SchoolLearningRes
             <fieldset className="space-y-2">
               <legend className="text-sm font-semibold">Assign to classes</legend>
               {classes.isLoading && <p className="text-sm text-muted-foreground">Loading classes…</p>}
-              {classes.error && <p role="alert" className="text-sm text-destructive">{classes.error.message}</p>}
+              {classes.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(classes.error)}</p>}
               {!classes.isLoading && !classes.error && !classes.data?.some((schoolClass) => schoolClass.status === "active") && (
                 <p className="text-sm text-muted-foreground">Create an active class to assign resources to a whole class.</p>
               )}
@@ -356,9 +376,12 @@ export function SchoolLearningResources({ schoolId, isStaff }: SchoolLearningRes
           </CardContent>
         </Card>
       )}
+          </TabsContent>
+        )}
 
+        <TabsContent value="resources" className="mt-0 space-y-4">
       {resources.isLoading && <p className="text-sm text-muted-foreground">Loading resources…</p>}
-      {resources.error && <p role="alert" className="text-sm text-destructive">{resources.error.message}</p>}
+      {resources.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(resources.error)}</p>}
       {!resources.isLoading && !resources.error && !resources.data?.length && (
         <Card><CardContent className="py-8 text-center text-muted-foreground">
           <FileText className="mx-auto mb-3 h-8 w-8" />
@@ -420,6 +443,8 @@ export function SchoolLearningResources({ schoolId, isStaff }: SchoolLearningRes
           );
         })}
       </div>
+        </TabsContent>
+      </Tabs>
     </section>
   );
 }

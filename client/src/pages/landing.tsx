@@ -25,21 +25,18 @@ const brand = {
 
 const learningPaths = [
   {
-    label: "SENIOR SECONDARY",
     title: "High School",
     detail:
       "Strengthen your understanding with lessons and practice for your secondary school journey.",
     accent: brand.teal,
   },
   {
-    label: "UNIVERSITY",
     title: "Learn beyond school",
     detail:
       "Explore university-level learning opportunities and build confidence in your studies.",
     accent: brand.orange,
   },
   {
-    label: "PROFESSIONAL",
     title: "Grow your expertise",
     detail:
       "Develop knowledge and practical skills through professional learning opportunities.",
@@ -271,12 +268,9 @@ export default function Landing() {
           </div>
 
           <div className="mt-10 grid gap-5 md:grid-cols-3">
-            {learningPaths.map(({ label, title, detail, accent }) => (
-              <article key={label} className="min-h-[270px] rounded-2xl border border-[#17243B]/10 bg-white p-7 shadow-[0_8px_28px_rgba(23,36,59,0.05)] sm:p-8">
-                <div className="flex items-center justify-between gap-4">
-                  <span className="h-1.5 w-12 rounded-full" style={{ backgroundColor: accent }} aria-hidden="true" />
-                  <span className="text-xs font-extrabold tracking-[0.15em] text-[#17243B]/45">{label}</span>
-                </div>
+            {learningPaths.map(({ title, detail, accent }) => (
+              <article key={title} className="min-h-[270px] rounded-2xl border border-[#17243B]/10 bg-white p-7 shadow-[0_8px_28px_rgba(23,36,59,0.05)] sm:p-8">
+                <span className="block h-1.5 w-12 rounded-full" style={{ backgroundColor: accent }} aria-hidden="true" />
                 <h3 className="mt-8 text-xl font-bold text-[#17243B]">{title}</h3>
                 <p className="mt-3 leading-7 text-[#17243B]/65">{detail}</p>
                 <button type="button" onClick={() => { setAuthMode("register"); setAuthDialogOpen(true); }} className="mt-5 inline-flex items-center gap-2 text-sm font-bold text-[#20A99A] hover:text-[#17243B]">
@@ -328,20 +322,27 @@ export default function Landing() {
               </Button>
             </div>
 
-            <div className="relative overflow-hidden rounded-3xl bg-[#17243B] p-8 text-white shadow-[0_18px_55px_rgba(23,36,59,0.16)] sm:p-10">
-              <div className="absolute right-0 top-0 h-2 w-2/5 bg-[#FFA500]" aria-hidden="true" />
-              <p className="text-sm font-extrabold tracking-[0.17em] text-[#63D3C5]">SCHOOL LEARNING</p>
-              <p className="mt-5 max-w-xl text-2xl font-extrabold leading-snug sm:text-3xl">
-                Created by the school. Shared with its students.
-              </p>
-              <p className="mt-4 max-w-xl leading-7 text-white/75">
-                A partner school’s courses and resources are for its own students, separate from public Learnpedia courses.
-              </p>
-              <div className="mt-8 grid gap-4 border-t border-white/15 pt-6 sm:grid-cols-3">
-                <p className="text-sm font-semibold leading-6">School-owned learning</p>
-                <p className="text-sm font-semibold leading-6">Shared with the right classes</p>
-                <p className="text-sm font-semibold leading-6">Separate from public courses</p>
-              </div>
+            <div className="grid items-start gap-5 sm:grid-cols-2">
+              <figure className="mx-auto w-full max-w-[340px] rounded-2xl border border-[#17243B]/10 bg-white p-2 shadow-[0_18px_45px_rgba(23,36,59,0.12)]">
+                <div className="mb-2 h-1.5 w-12 rounded-full bg-[#20A99A]" aria-hidden="true" />
+                <img
+                  src="/images/school-invite-proof.webp"
+                  alt="School administrator screen for inviting members and creating student join codes."
+                  className="block h-auto w-full rounded-xl"
+                  width="640"
+                  height="474"
+                />
+              </figure>
+              <figure className="mx-auto w-full max-w-[340px] rounded-2xl border border-[#17243B]/10 bg-white p-2 shadow-[0_18px_45px_rgba(23,36,59,0.12)]">
+                <div className="mb-2 h-1.5 w-12 rounded-full bg-[#FFA500]" aria-hidden="true" />
+                <img
+                  src="/images/school-course-builder-proof.webp"
+                  alt="School Pro screen for creating a private course with modules and lessons."
+                  className="block h-auto w-full rounded-xl"
+                  width="640"
+                  height="444"
+                />
+              </figure>
             </div>
           </div>
         </div>

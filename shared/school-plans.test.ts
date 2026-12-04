@@ -52,6 +52,8 @@ describe("school plans and capacity", () => {
       discountAmount: 30_000,
       totalAmount: 30_000,
     });
+    assert.equal(calculateSchoolInvoiceQuote("basic", 0, 50).totalAmount, 25_000);
+    assert.equal(calculateSchoolInvoiceQuote("pro", 0, 50).totalAmount, 60_000);
     assert.equal(calculateSchoolInvoiceQuote("pro", 0, 100).totalAmount, 0);
   });
 
@@ -83,21 +85,25 @@ describe("school plans and capacity", () => {
     const checkout = schoolBillingCheckoutSchema.parse({
       plan: "basic",
       studentAddonBlocks: 1,
-      couponCode: " school60 ",
+      couponCode: " pilot-code ",
     });
-    assert.equal(checkout.couponCode, "SCHOOL60");
+    assert.equal(checkout.couponCode, "PILOT-CODE");
     assert.equal(schoolCouponCreateSchema.safeParse({
       code: "school100",
       discountPercent: 100,
       maxUses: 5,
     }).success, true);
     assert.equal(schoolCouponCreateSchema.safeParse({
+      code: "school50",
+      discountPercent: 50,
+    }).success, true);
+    assert.equal(schoolCouponCreateSchema.safeParse({
+      code: "school60",
+      discountPercent: 60,
+    }).success, true);
+    assert.equal(schoolCouponCreateSchema.safeParse({
       code: "bad code",
       discountPercent: 101,
-    }).success, false);
-    assert.equal(schoolCouponCreateSchema.safeParse({
-      code: "SCHOOL50",
-      discountPercent: 50,
     }).success, false);
   });
 });

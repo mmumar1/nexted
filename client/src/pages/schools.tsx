@@ -436,16 +436,36 @@ export default function SchoolsPage() {
 
             {selectedSchool && (
               <div className="space-y-6">
-                <nav aria-label="School workspace sections" className="flex flex-wrap gap-2">
-                  <Button type="button" variant={schoolPanel === "overview" ? "default" : "outline"} aria-pressed={schoolPanel === "overview"} onClick={() => setSchoolPanel("overview")}>
-                    Overview
-                  </Button>
-                  {isStudentMember && (
-                    <Button type="button" variant={schoolPanel === "sharing" ? "default" : "outline"} aria-pressed={schoolPanel === "sharing"} onClick={() => setSchoolPanel("sharing")}>
-                      Performance sharing
-                    </Button>
-                  )}
-                </nav>
+                <Card>
+                  <CardContent className="p-3">
+                    <nav aria-label="School workspace sections" className="flex flex-wrap gap-2">
+                      <Button type="button" variant={schoolPanel === "overview" ? "default" : "outline"} aria-pressed={schoolPanel === "overview"} onClick={() => setSchoolPanel("overview")}>
+                        Overview
+                      </Button>
+                      {isStudentMember && (
+                        <Button type="button" variant={schoolPanel === "sharing" ? "default" : "outline"} aria-pressed={schoolPanel === "sharing"} onClick={() => setSchoolPanel("sharing")}>
+                          Performance sharing
+                        </Button>
+                      )}
+                      {isSchoolAdmin && (
+                        <>
+                          <Button type="button" variant={schoolPanel === "members" ? "default" : "outline"} aria-pressed={schoolPanel === "members"} onClick={() => setSchoolPanel("members")}>
+                            Members
+                          </Button>
+                          <Button type="button" variant={schoolPanel === "invitations" ? "default" : "outline"} aria-pressed={schoolPanel === "invitations"} onClick={() => setSchoolPanel("invitations")}>
+                            Invitations and join codes
+                          </Button>
+                          <Button type="button" variant={schoolPanel === "billing" ? "default" : "outline"} aria-pressed={schoolPanel === "billing"} onClick={() => setSchoolPanel("billing")}>
+                            Billing
+                          </Button>
+                          <Button type="button" variant={schoolPanel === "performance" ? "default" : "outline"} aria-pressed={schoolPanel === "performance"} onClick={() => setSchoolPanel("performance")}>
+                            Student performance
+                          </Button>
+                        </>
+                      )}
+                    </nav>
+                  </CardContent>
+                </Card>
 
                 {schoolPanel === "overview" && (
                   <Card>
@@ -503,21 +523,6 @@ export default function SchoolsPage() {
 
                 {isSchoolAdmin && (
                   <>
-                    <nav aria-label="School administrator sections" className="flex flex-wrap gap-2">
-                      <Button type="button" variant={schoolPanel === "members" ? "default" : "outline"} aria-pressed={schoolPanel === "members"} onClick={() => setSchoolPanel("members")}>
-                        Members
-                      </Button>
-                      <Button type="button" variant={schoolPanel === "invitations" ? "default" : "outline"} aria-pressed={schoolPanel === "invitations"} onClick={() => setSchoolPanel("invitations")}>
-                        Invitations and join codes
-                      </Button>
-                      <Button type="button" variant={schoolPanel === "billing" ? "default" : "outline"} aria-pressed={schoolPanel === "billing"} onClick={() => setSchoolPanel("billing")}>
-                        Billing
-                      </Button>
-                      <Button type="button" variant={schoolPanel === "performance" ? "default" : "outline"} aria-pressed={schoolPanel === "performance"} onClick={() => setSchoolPanel("performance")}>
-                        Student performance
-                      </Button>
-                    </nav>
-
                     {schoolPanel === "billing" && (
                     <Card>
                       <CardHeader>
@@ -527,6 +532,23 @@ export default function SchoolsPage() {
                         </CardDescription>
                       </CardHeader>
                       <CardContent className="space-y-5">
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={previewSchoolInvoice.isPending || !addonBlocks.trim()}
+                            onClick={() => previewSchoolInvoice.mutate()}
+                          >
+                            {previewSchoolInvoice.isPending ? "Calculating…" : "Preview invoice"}
+                          </Button>
+                          <Button
+                            type="button"
+                            disabled={!billingQuote || checkoutSchoolInvoice.isPending || !!billing.data?.invoices.some((invoice) => invoice.status === "pending")}
+                            onClick={() => checkoutSchoolInvoice.mutate()}
+                          >
+                            {checkoutSchoolInvoice.isPending ? "Starting checkout…" : billingQuote?.totalAmount === 0 ? "Activate with coupon" : "Continue to Paystack"}
+                          </Button>
+                        </div>
                         {billing.isLoading && <p className="text-sm text-muted-foreground">Loading school billing…</p>}
                         {billing.isError && (
                           <div>
@@ -585,7 +607,7 @@ export default function SchoolsPage() {
                           </div>
                         </div>
                         <div className="space-y-2">
-                          <Label htmlFor="school-coupon-code">School coupon code (optional)</Label>
+                          <Label htmlFor="school-coupon-code">Pilot coupon code (if provided)</Label>
                           <Input
                             id="school-coupon-code"
                             value={couponCode}
@@ -597,23 +619,6 @@ export default function SchoolsPage() {
                             }}
                             placeholder="Enter code"
                           />
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            disabled={previewSchoolInvoice.isPending || !addonBlocks.trim()}
-                            onClick={() => previewSchoolInvoice.mutate()}
-                          >
-                            {previewSchoolInvoice.isPending ? "Calculating…" : "Preview invoice"}
-                          </Button>
-                          <Button
-                            type="button"
-                            disabled={!billingQuote || checkoutSchoolInvoice.isPending || !!billing.data?.invoices.some((invoice) => invoice.status === "pending")}
-                            onClick={() => checkoutSchoolInvoice.mutate()}
-                          >
-                            {checkoutSchoolInvoice.isPending ? "Starting checkout…" : billingQuote?.totalAmount === 0 ? "Activate with coupon" : "Continue to Paystack"}
-                          </Button>
                         </div>
                         {billingQuote && (
                           <dl className="grid gap-2 rounded-md border p-3 text-sm sm:grid-cols-2">
@@ -832,6 +837,9 @@ export default function SchoolsPage() {
                         <CardDescription>Create a one-time email-bound invitation link. The invited person must sign in using that email to accept.</CardDescription>
                       </CardHeader>
                       <CardContent className="space-y-4">
+                        <Button disabled={!inviteEmail.trim() || createInvitation.isPending} onClick={() => createInvitation.mutate()}>
+                          {createInvitation.isPending ? "Creating invitation…" : "Create invitation"}
+                        </Button>
                         <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_180px]">
                           <div className="space-y-2">
                             <Label htmlFor="school-invite-email">Email address</Label>
@@ -851,9 +859,6 @@ export default function SchoolsPage() {
                             </select>
                           </div>
                         </div>
-                        <Button disabled={!inviteEmail.trim() || createInvitation.isPending} onClick={() => createInvitation.mutate()}>
-                          {createInvitation.isPending ? "Creating invitation…" : "Create invitation"}
-                        </Button>
                         {createdInvitation && (
                           <div className="space-y-2 rounded-md border bg-muted/40 p-3 text-sm">
                             <p>Invitation for <strong>{createdInvitation.email}</strong> · {createdInvitation.role.replace("_", " ")}. Expires {new Date(createdInvitation.expiresAt).toLocaleDateString()}.</p>

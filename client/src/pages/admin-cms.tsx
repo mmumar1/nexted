@@ -1210,7 +1210,7 @@ export default function AdminCms() {
                         value={schoolCouponDraft.code}
                         maxLength={32}
                         onChange={(event) => setSchoolCouponDraft((draft) => ({ ...draft, code: event.target.value.toUpperCase() }))}
-                        placeholder="SCHOOL60"
+                        placeholder="Enter a private code"
                         required
                       />
                     </div>
@@ -1222,6 +1222,7 @@ export default function AdminCms() {
                         value={schoolCouponDraft.discountPercent}
                         onChange={(event) => setSchoolCouponDraft((draft) => ({ ...draft, discountPercent: event.target.value }))}
                       >
+                        <option value="50">50% off base plan</option>
                         <option value="60">60% off base plan</option>
                         <option value="100">100% off base plan</option>
                       </select>

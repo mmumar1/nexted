@@ -200,11 +200,15 @@ export function SchoolLearningResources({ schoolId, isStaff, staffAccessReady }:
       </header>
 
       <Tabs defaultValue={isStaff ? "classes" : "resources"} className="space-y-4">
-        <TabsList className="h-auto flex-wrap justify-start">
-          {isStaff && <TabsTrigger value="classes">Classes</TabsTrigger>}
-          {isStaff && <TabsTrigger value="publish">Publish resource</TabsTrigger>}
-          <TabsTrigger value="resources">{isStaff ? "Published resources" : "My resources"}</TabsTrigger>
-        </TabsList>
+        <Card>
+          <CardContent className="p-3">
+            <TabsList className="h-auto flex-wrap justify-start">
+              {isStaff && <TabsTrigger value="classes">Classes</TabsTrigger>}
+              {isStaff && <TabsTrigger value="publish">Publish resource</TabsTrigger>}
+              <TabsTrigger value="resources">{isStaff ? "Published resources" : "My resources"}</TabsTrigger>
+            </TabsList>
+          </CardContent>
+        </Card>
 
         {isStaff && (
           <TabsContent value="classes" className="mt-0">
@@ -215,12 +219,12 @@ export function SchoolLearningResources({ schoolId, isStaff, staffAccessReady }:
             <CardDescription>Create classes for an academic year, add eligible students, and target resources to a whole class.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-[1fr_180px_auto]">
+            <Button type="button" disabled={createClass.isPending || !className.trim() || !/^\d{4}\/\d{4}$/.test(academicYear)} onClick={() => createClass.mutate()}>
+              {createClass.isPending ? "Creating…" : "Create class"}
+            </Button>
+            <div className="grid gap-3 sm:grid-cols-[1fr_180px]">
               <Input aria-label="Class name" placeholder="Class name (e.g. JSS 2)" value={className} maxLength={120} onChange={(event) => setClassName(event.currentTarget.value)} />
               <Input aria-label="Academic year" placeholder="2026/2027" value={academicYear} pattern="\d{4}/\d{4}" onChange={(event) => setAcademicYear(event.currentTarget.value)} />
-              <Button type="button" disabled={createClass.isPending || !className.trim() || !/^\d{4}\/\d{4}$/.test(academicYear)} onClick={() => createClass.mutate()}>
-                {createClass.isPending ? "Creating…" : "Create class"}
-              </Button>
             </div>
             {classes.isLoading && <p className="text-sm text-muted-foreground">Loading classes…</p>}
             {classes.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(classes.error)}</p>}
@@ -255,14 +259,6 @@ export function SchoolLearningResources({ schoolId, isStaff, staffAccessReady }:
                   </div>
                   {editingClassId === schoolClass.id && (
                     <div className="mt-3 space-y-3 border-t pt-3">
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        {students.data?.map((student) => (
-                          <label key={student.userId} className="flex items-center gap-2 rounded-md border p-2 text-sm">
-                            <input type="checkbox" checked={rosterStudentIds.includes(student.userId)} onChange={() => toggleRosterStudent(student.userId)} />
-                            {student.fullName}
-                          </label>
-                        ))}
-                      </div>
                       <Button
                         type="button"
                         size="sm"
@@ -271,6 +267,14 @@ export function SchoolLearningResources({ schoolId, isStaff, staffAccessReady }:
                       >
                         {saveRoster.isPending ? "Saving…" : "Save roster"}
                       </Button>
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {students.data?.map((student) => (
+                          <label key={student.userId} className="flex items-center gap-2 rounded-md border p-2 text-sm">
+                            <input type="checkbox" checked={rosterStudentIds.includes(student.userId)} onChange={() => toggleRosterStudent(student.userId)} />
+                            {student.fullName}
+                          </label>
+                        ))}
+                      </div>
                       {schoolClass.status !== "active" && <p className="text-xs text-muted-foreground">Restore this class before changing its roster.</p>}
                     </div>
                   )}
@@ -292,6 +296,12 @@ export function SchoolLearningResources({ schoolId, isStaff, staffAccessReady }:
             <CardDescription>Choose students, classes, or both. PDF files are private and can be up to 3 MB.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            <Button
+              disabled={publish.isPending || students.isLoading || classes.isLoading || !title.trim() || (!studentIds.length && !classIds.length) || (!content.trim() && !file)}
+              onClick={() => publish.mutate()}
+            >
+              {publish.isPending ? "Publishing…" : "Publish resource"}
+            </Button>
             <div className="grid gap-4 sm:grid-cols-2">
               <label className="grid gap-2 text-sm font-medium">Resource type
                 <select
@@ -367,12 +377,6 @@ export function SchoolLearningResources({ schoolId, isStaff, staffAccessReady }:
                 ))}
               </div>
             </fieldset>
-            <Button
-              disabled={publish.isPending || students.isLoading || classes.isLoading || !title.trim() || (!studentIds.length && !classIds.length) || (!content.trim() && !file)}
-              onClick={() => publish.mutate()}
-            >
-              {publish.isPending ? "Publishing…" : "Publish resource"}
-            </Button>
           </CardContent>
         </Card>
       )}

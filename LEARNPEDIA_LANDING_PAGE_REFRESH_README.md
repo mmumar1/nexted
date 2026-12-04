@@ -1,6 +1,6 @@
 # Learnpedia Landing Page Refresh
 
-**Status:** Landing-page refresh implemented. Product screenshots, testimonial permissions, and course catalog availability still need final verification before public launch.
+**Status:** Landing-page refresh implemented. The school section now uses the supplied school UI screenshots. Product screenshot approval, testimonial permissions, and course catalog availability still need final verification before public launch.
 **Reference:** [Haaja](https://www.haaja.app/), used as inspiration for clarity and proof, not as a visual or copy template.
 
 ## Goal
@@ -32,7 +32,7 @@ The landing page uses this headline with Learnpedia's existing identity and lead
 2. **Problem and benefit:** no standalone problem section was added; the copy stays focused on lessons and practice without claiming unverified learning outcomes.
 3. **Learner product proof:** the hero uses a real lesson screen from the Learnpedia staging course preview. Confirm the capture is suitable for public use and contains no sensitive learner information before launch.
 4. **Learning journey:** implemented as the sequence choose a course → work through a lesson → practise and review.
-5. **School proof section:** the current section explains how school-owned learning is kept distinct without inventing a product screen. Add an authorized staff view with the corresponding student experience when an approved school account is available.
+5. **School proof section:** the section pairs the school partnership message with real staff workflow screenshots for member invitations and private-course creation. The images are optimized WebP files scaled without materially changing their proportions.
 6. **Organization partnership path:** offer organizations a clear way to discuss a partnership. Do not suggest that organization workspaces, billing, or dashboards are available.
 7. **Learning paths and courses:** the secondary, university, and professional routes remain. Unverified hard-coded course examples were removed.
 8. **Learner feedback:** the existing testimonials are now static cards; permission and attribution still need confirmation.
@@ -41,7 +41,7 @@ The landing page uses this headline with Learnpedia's existing identity and lead
 
 ## School and organization proof direction
 
-The landing page explains the school learning model without displaying a mock dashboard or invented school account. A school staff account with approved demo data is still needed before adding authentic school-product screenshots.
+The landing page explains the school learning model beside two supplied screenshots of the actual school staff flow: invitations/student join codes and private-course creation. These are compact WebP images with their original proportions preserved. The screenshots should still be reviewed for visible OS overlays and approved for public use before launch.
 
 - Make schools visible as a real product audience, not a footnote in learner copy. When an approved school account is available, show the workflow in context: a teacher/admin targets a private resource or course to a class, followed by the learner's school-specific learning view.
 - Prefer real Learnpedia school UI captured with anonymized demo data. The strongest proof should show the actual class assignment or student course experience, not a generic classroom photo or a fabricated dashboard.
@@ -64,9 +64,10 @@ The landing page explains the school learning model without displaying a mock da
 
 - [x] Implement the static learner hero, responsive learning paths, and authentic learner lesson screenshot.
 - [x] Explain the distinct school learning model without presenting a fabricated school UI.
+- [x] Replace the school proof text card with two supplied school workflow screenshots and remove the learning-path category badges.
 - [x] Add school and organization partnership calls to the existing partnership form; its first step lets applicants choose the appropriate path.
 - [x] Remove the testimonial carousel, unverified course cards, generic partner-category marquee, and remote stock photos.
-- [ ] Confirm approval to use the learner screenshot publicly and capture an anonymized school product screenshot when an authorized school account is available.
+- [ ] Confirm approval to use the learner and supplied school screenshots publicly; replace any visible OS overlay with a clean capture if needed.
 - [ ] Confirm testimonial permissions, displayed feature/pricing details, and course availability before public launch.
 - [ ] Run the project type-check/build and review desktop/mobile browser layouts and navigation.
 

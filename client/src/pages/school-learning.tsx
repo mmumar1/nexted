@@ -570,26 +570,30 @@ export default function SchoolLearningPage() {
               </CardContent>
             </Card>
 
-            <nav aria-label="School learning screens" className="flex flex-wrap gap-2">
-              <Button type="button" variant={activePanel === "courses" ? "default" : "outline"} aria-pressed={activePanel === "courses"} onClick={() => setActivePanel("courses")}>
-                {isSchoolStaff ? "Private courses" : "My courses"}
-              </Button>
-              {isSchoolStaff && (
-                <>
-                  <Button type="button" variant={activePanel === "create-course" ? "default" : "outline"} aria-pressed={activePanel === "create-course"} onClick={() => setActivePanel("create-course")}>
-                    Create a course
+            <Card>
+              <CardContent className="p-3">
+                <nav aria-label="School learning screens" className="flex flex-wrap gap-2">
+                  <Button type="button" variant={activePanel === "courses" ? "default" : "outline"} aria-pressed={activePanel === "courses"} onClick={() => setActivePanel("courses")}>
+                    {isSchoolStaff ? "Private courses" : "My courses"}
                   </Button>
-                  <Button type="button" variant={activePanel === "resources" ? "default" : "outline"} aria-pressed={activePanel === "resources"} onClick={() => setActivePanel("resources")}>
-                    Resources and classes
-                  </Button>
-                </>
-              )}
-              {!isSchoolStaff && (
-                <Button type="button" variant={activePanel === "resources" ? "default" : "outline"} aria-pressed={activePanel === "resources"} onClick={() => setActivePanel("resources")}>
-                  My resources
-                </Button>
-              )}
-            </nav>
+                  {isSchoolStaff && (
+                    <>
+                      <Button type="button" variant={activePanel === "create-course" ? "default" : "outline"} aria-pressed={activePanel === "create-course"} onClick={() => setActivePanel("create-course")}>
+                        Create a course
+                      </Button>
+                      <Button type="button" variant={activePanel === "resources" ? "default" : "outline"} aria-pressed={activePanel === "resources"} onClick={() => setActivePanel("resources")}>
+                        Resources and classes
+                      </Button>
+                    </>
+                  )}
+                  {!isSchoolStaff && (
+                    <Button type="button" variant={activePanel === "resources" ? "default" : "outline"} aria-pressed={activePanel === "resources"} onClick={() => setActivePanel("resources")}>
+                      My resources
+                    </Button>
+                  )}
+                </nav>
+              </CardContent>
+            </Card>
 
             {isSchoolStaff && capabilities.error && (
               <Card>
@@ -656,6 +660,12 @@ export default function SchoolLearningPage() {
                   <CardDescription>Available to School Pro staff. Assign eligible students, active classes, or both.</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-5">
+                  <Button
+                    disabled={createCourse.isPending || eligibleStudents.isLoading || schoolClasses.isLoading || (!studentIds.length && !classIds.length)}
+                    onClick={handleCreateCourse}
+                  >
+                    {createCourse.isPending ? "Creating course…" : "Create and assign course"}
+                  </Button>
                   <div className="grid gap-4 md:grid-cols-2">
                     <label className="grid gap-2 text-sm font-medium">Course title
                       <Input value={courseTitle} maxLength={200} onChange={(event) => setCourseTitle(event.currentTarget.value)} />
@@ -744,12 +754,6 @@ export default function SchoolLearningPage() {
                       ))}
                     </div>
                   </fieldset>
-                  <Button
-                    disabled={createCourse.isPending || eligibleStudents.isLoading || schoolClasses.isLoading || (!studentIds.length && !classIds.length)}
-                    onClick={handleCreateCourse}
-                  >
-                    {createCourse.isPending ? "Creating course…" : "Create and assign course"}
-                  </Button>
                 </CardContent>
               </Card>
             )}
@@ -849,23 +853,26 @@ export default function SchoolLearningPage() {
                       <div className="space-y-5">
                         {editingCourse && isSchoolStaff && (
                           <section className="space-y-3 rounded-lg border p-4">
-                            <label className="grid gap-2 text-sm font-medium">Course title
-                              <Input value={courseEditTitle} maxLength={200} onChange={(event) => setCourseEditTitle(event.currentTarget.value)} />
-                            </label>
-                            <label className="grid gap-2 text-sm font-medium">Description
-                              <Textarea value={courseEditDescription} maxLength={2000} onChange={(event) => setCourseEditDescription(event.currentTarget.value)} />
-                            </label>
                             <div className="flex gap-2">
                               <Button type="button" disabled={updateCourse.isPending} onClick={() => updateCourse.mutate()}>
                                 {updateCourse.isPending ? "Saving…" : "Save details"}
                               </Button>
                               <Button type="button" variant="outline" onClick={() => setEditingCourse(false)}>Cancel</Button>
                             </div>
+                            <label className="grid gap-2 text-sm font-medium">Course title
+                              <Input value={courseEditTitle} maxLength={200} onChange={(event) => setCourseEditTitle(event.currentTarget.value)} />
+                            </label>
+                            <label className="grid gap-2 text-sm font-medium">Description
+                              <Textarea value={courseEditDescription} maxLength={2000} onChange={(event) => setCourseEditDescription(event.currentTarget.value)} />
+                            </label>
                           </section>
                         )}
                         {isSchoolStaff && (
                           <fieldset className="space-y-3 rounded-lg border p-4">
                             <legend className="px-1 text-sm font-semibold">Assigned students</legend>
+                            <Button type="button" disabled={updateRoster.isPending || eligibleStudents.isLoading} onClick={() => updateRoster.mutate()}>
+                              {updateRoster.isPending ? "Saving roster…" : "Save roster"}
+                            </Button>
                             {eligibleStudents.isLoading && <p className="text-sm text-muted-foreground">Loading eligible students…</p>}
                             {eligibleStudents.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(eligibleStudents.error)}</p>}
                             {!eligibleStudents.isLoading && !eligibleStudents.error && !eligibleStudents.data?.length && (
@@ -884,14 +891,14 @@ export default function SchoolLearningPage() {
                               ))}
                             </div>
                             <p className="text-xs text-muted-foreground">Removing a student from this roster retains read access for 28 days.</p>
-                            <Button type="button" disabled={updateRoster.isPending || eligibleStudents.isLoading} onClick={() => updateRoster.mutate()}>
-                              {updateRoster.isPending ? "Saving roster…" : "Save roster"}
-                            </Button>
                           </fieldset>
                         )}
                         {isSchoolStaff && (
                           <fieldset className="space-y-3 rounded-lg border p-4">
                             <legend className="px-1 text-sm font-semibold">Assigned classes</legend>
+                            <Button type="button" disabled={updateClassTargets.isPending || schoolClasses.isLoading} onClick={() => updateClassTargets.mutate()}>
+                              {updateClassTargets.isPending ? "Saving class assignments…" : "Save class assignments"}
+                            </Button>
                             {schoolClasses.isLoading && <p className="text-sm text-muted-foreground">Loading classes…</p>}
                             {schoolClasses.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(schoolClasses.error)}</p>}
                             {!schoolClasses.isLoading && !schoolClasses.error && !schoolClasses.data?.length && (
@@ -915,9 +922,6 @@ export default function SchoolLearningPage() {
                               })}
                             </div>
                             <p className="text-xs text-muted-foreground">Class membership grants access dynamically. Removing a class, archiving it, or removing a student from it starts a 28-day read grace period.</p>
-                            <Button type="button" disabled={updateClassTargets.isPending || schoolClasses.isLoading} onClick={() => updateClassTargets.mutate()}>
-                              {updateClassTargets.isPending ? "Saving class assignments…" : "Save class assignments"}
-                            </Button>
                           </fieldset>
                         )}
                         {isSchoolStaff && (

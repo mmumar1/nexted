@@ -49,7 +49,7 @@ export type SchoolBillingCheckoutInput = z.infer<typeof schoolBillingCheckoutSch
 
 export const schoolCouponCreateSchema = z.object({
   code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_-]{2,31}$/),
-  discountPercent: z.union([z.literal(60), z.literal(100)]),
+  discountPercent: z.union([z.literal(50), z.literal(60), z.literal(100)]),
   maxUses: z.number().int().min(1).max(1_000_000).nullable().optional(),
   expiresAt: z.string().datetime({ offset: true }).nullable().optional(),
 }).refine((value) => !value.expiresAt || new Date(value.expiresAt).getTime() > Date.now(), {

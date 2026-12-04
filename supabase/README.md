@@ -32,6 +32,7 @@ This folder contains the starting database schema and row-level security setup f
 - `migrations/20261203230000_school_classes_and_class_resource_targets.sql`: add school-scoped academic-year classes, multi-class student rosters, class-targeted resources, and server-only class/resource RPCs.
 - `migrations/20261203240000_school_pro_class_course_targets.sql`: add School Pro course-to-class assignments, class-derived student grants with a 28-day read grace period, and server-only transactional assignment RPCs.
 - `migrations/20261203250000_school_pro_course_progress_and_quizzes.sql`: add private School Pro quizzes, server-graded attempts, lesson completions, current-access write checks, and server-only assessment RPCs.
+- `migrations/20261204100000_school_coupon_50_percent_tier.sql`: allow privately issued 50% school coupon discounts in addition to the existing 60% and 100% tiers.
 
 ## Recommended Supabase setup
 
@@ -56,13 +57,14 @@ This folder contains the starting database schema and row-level security setup f
 18. Run `migrations/20261203230000_school_classes_and_class_resource_targets.sql` after the school resource migration. It enables school classes and class-wide resource targeting; access is still checked server-side against current class membership, school membership, entitlement, and student seat.
 19. Run `migrations/20261203240000_school_pro_class_course_targets.sql` after the school class migration. It enables class assignments for School Pro private courses and the corresponding class-roster grant and 28-day grace-period tracking.
 20. Run `migrations/20261203250000_school_pro_course_progress_and_quizzes.sql` after the School Pro class-course migration. It enables server-only quiz authoring, grading, lesson completion, and student progress reporting. Active school/course access is required to write progress; read-only grace access cannot submit or complete lessons.
-21. Register one user in Learnpedia, promote that user's profile to `super_admin`, then run `seed.sql`.
-22. Add the following environment variables to your Vercel app/server:
+21. Run `migrations/20261204100000_school_coupon_50_percent_tier.sql` after the school-billing migration to enable 50% coupons; existing coupon records and redemptions are preserved.
+22. Register one user in Learnpedia, promote that user's profile to `super_admin`, then run `seed.sql`.
+23. Add the following environment variables to your Vercel app/server:
    - `SUPABASE_URL` and `SUPABASE_ANON_KEY` (or the legacy `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`)
    - `SUPABASE_SERVICE_ROLE_KEY`
    - `STRIPE_SECRET_KEY`
    - `PAYSTACK_SECRET_KEY`
-23. Restart the server after setting environment variables.
+24. Restart the server after setting environment variables.
 
 For a database that has already applied `20261127000000_school_partnerships_and_memberships.sql`, apply `20261127110000_fix_school_approval_role_enum.sql` to update the existing approval RPC. The original function compared the `app_role` enum to the unsupported value `superadmin`, causing PostgreSQL to reject school approvals with an enum error.
 
@@ -72,7 +74,7 @@ After applying the school-workspace migration, a Learnpedia administrator can ap
 
 After applying the school-entitlements migration, Basic and Pro plan limits are available to the server. A super administrator may grant a dated school entitlement through the server API as an operational override. School affiliation remains separate and can be created without a paid entitlement; assigning a paid student or teacher seat requires an active entitlement and enforces its capacity. School administrators can inspect the entitlement and active seat assignments through the school API. These grants are operational controls, not payment records; do not treat them as a substitute for verified school checkout.
 
-After applying the school-billing migration, school admins can preview and pay for a Basic/Pro 90-day term through a separate school UI backed by the existing Paystack integration. School invoices and entitlements are separate from learner payments and subscriptions. Super admins can create 60% or 100% school coupons, which may be reused on separate invoices until their usage limit or expiry, and never discount student add-on blocks. Coupon capacity is reserved while Paystack checkout is pending and released on failure; after an hour, school admins can refresh an invoice, which verifies the transaction with Paystack before releasing a failed/abandoned reservation. A 100%-off plan invoice can activate immediately; any add-on blocks remain payable. School bank-transfer submissions, refund requests/admin initiation, and automatic expiry reminders are not included in this checkout build.
+After applying the school-billing and school-coupon-tier migrations, school admins can preview and pay for a Basic/Pro 90-day term through a separate school UI backed by the existing Paystack integration. School invoices and entitlements are separate from learner payments and subscriptions. Super admins can privately create 50%, 60%, or 100% school coupons. The codes are not published or seeded; share them directly with pilot schools. Coupons may be reused on separate invoices until their usage limit or expiry, and never discount student add-on blocks. Coupon capacity is reserved while Paystack checkout is pending and released on failure; after an hour, school admins can refresh an invoice, which verifies the transaction with Paystack before releasing a failed/abandoned reservation. A 100%-off plan invoice can activate immediately; any add-on blocks remain payable. School bank-transfer submissions, refund requests/admin initiation, and automatic expiry reminders are not included in this checkout build.
 
 Students can explicitly consent to share their past and future Learnpedia quiz scores, completed CBT scores, and project titles/statuses with a specific school. Consent is per-school and can be withdrawn; leaving or removal revokes it automatically. Withdrawal stops future access but cannot retract information already viewed by school staff. School administrators only receive results for active student members with current consent. Reports load 50 results per assessment category at a time, with a **Load more results** action for older records. Project links and descriptions are not included. This initial self-consent flow does not implement guardian authorization.
 

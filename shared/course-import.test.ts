@@ -28,6 +28,49 @@ describe("course import validation", () => {
     assert.equal(result.success, true);
   });
 
+  it("accepts lesson activities in the backward-compatible import payload", () => {
+    const result = courseImportPayloadSchema.safeParse({
+      title: "Course",
+      description: "Course description",
+      modules: [
+        { title: "Module 1", order: 1, content: "", contentBlocks: [], videoUrls: [], parentIndex: null },
+        {
+          title: "Lesson 1",
+          order: 1,
+          content: "Lesson explanation",
+          contentBlocks: [
+            { type: "reveal", title: "Why?", content: "Because." },
+            { type: "flashcard", front: "Question", back: "Answer" },
+          ],
+          videoUrls: [],
+          parentIndex: 0,
+        },
+      ],
+    });
+
+    assert.equal(result.success, true);
+  });
+
+  it("rejects malformed lesson activities", () => {
+    const result = courseImportPayloadSchema.safeParse({
+      title: "Course",
+      description: "Course description",
+      modules: [
+        { title: "Module 1", order: 1, content: "", videoUrls: [], parentIndex: null },
+        {
+          title: "Lesson 1",
+          order: 1,
+          content: "Lesson explanation",
+          contentBlocks: [{ type: "flashcard", front: "Question", back: "" }],
+          videoUrls: [],
+          parentIndex: 0,
+        },
+      ],
+    });
+
+    assert.equal(result.success, false);
+  });
+
   it("rejects a module without a lesson", () => {
     const result = courseImportPayloadSchema.safeParse({
       title: "Course",

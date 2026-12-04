@@ -35,6 +35,8 @@ import type {
   PartnershipInterest,
   OrganizationPartnershipInterest,
   School,
+  SchoolPartnershipEntitlement,
+  SchoolSeatAssignment,
   SchoolMembership,
   SchoolWorkspace,
   SchoolMemberSummary,
@@ -49,7 +51,11 @@ import type {
 import type { CourseImportPayload } from "../shared/course-import.js";
 import type { PartnershipInterestInput } from "../shared/partnership-interest.js";
 import type { OrganizationPartnershipInterestInput } from "../shared/organization-partnership-interest.js";
-import type { SchoolMembershipRole } from "../shared/schools.js";
+import type {
+  SchoolEntitlementGrant,
+  SchoolMembershipRole,
+  SchoolSeatRole,
+} from "../shared/schools.js";
 
 // The server reads the local file during development; production uses platform env vars.
 dotenv.config({ path: ".env.local" });
@@ -109,6 +115,40 @@ function mapSchoolMembership(row: DatabaseRow): SchoolMembership {
   };
 }
 
+function mapSchoolEntitlement(row: DatabaseRow): SchoolPartnershipEntitlement {
+  return {
+    id: row.id,
+    schoolId: row.school_id,
+    invoiceId: row.invoice_id ?? null,
+    plan: row.plan,
+    status: row.status,
+    startsAt: new Date(row.starts_at),
+    endsAt: new Date(row.ends_at),
+    studentAddonBlocks: Number(row.student_addon_blocks),
+    grantedBy: row.granted_by,
+    grantReason: row.grant_reason,
+    createdAt: new Date(row.created_at),
+    revokedAt: row.revoked_at ? new Date(row.revoked_at) : null,
+    revokedBy: row.revoked_by ?? null,
+    revocationReason: row.revocation_reason ?? null,
+  };
+}
+
+function mapSchoolSeatAssignment(row: DatabaseRow): SchoolSeatAssignment {
+  return {
+    id: row.id,
+    schoolId: row.school_id,
+    userId: row.user_id,
+    role: row.role,
+    status: row.status,
+    grantedBy: row.granted_by,
+    grantedAt: new Date(row.granted_at),
+    revokedAt: row.revoked_at ? new Date(row.revoked_at) : null,
+    revokedBy: row.revoked_by ?? null,
+    revocationReason: row.revocation_reason ?? null,
+  };
+}
+
 function mapCourse(row: DatabaseRow): Course {
   return {
     id: row.id,
@@ -132,6 +172,7 @@ function mapModule(row: DatabaseRow): Module {
     title: row.title,
     order: row.sort_order,
     content: row.content,
+    contentBlocks: Array.isArray(row.content_blocks) ? row.content_blocks : null,
     videoUrl: row.video_url,
     videoUrls: Array.isArray(row.video_urls) && row.video_urls.length
       ? row.video_urls
@@ -473,9 +514,14 @@ export class SupabaseStorage implements IStorage {
   }
 
   async deleteModule(id: string) {
-    const { error } = await this.client.from("modules").delete().eq("id", id);
+    const module = await this.getModule(id);
+    if (!module) return false;
+    const { data: deleted, error } = await this.client.rpc("delete_public_module_tree", {
+      p_course_id: module.courseId,
+      p_module_id: id,
+    });
     if (error) throw new Error(error.message);
-    return true;
+    return deleted === true;
   }
 
   async getUserCourses(userId: string) {
@@ -578,6 +624,7 @@ export class SupabaseStorage implements IStorage {
       title: module.title,
       sort_order: module.order,
       content: module.content,
+      content_blocks: module.contentBlocks ?? null,
       video_url: module.videoUrls?.[0] ?? module.videoUrl ?? null,
       video_urls: module.videoUrls ?? (module.videoUrl ? [module.videoUrl] : []),
       image_url: module.imageUrl ?? null,
@@ -592,6 +639,7 @@ export class SupabaseStorage implements IStorage {
     const payload: DatabaseRow = {};
     const fields: Array<[keyof InsertModule, string]> = [
       ["courseId", "course_id"], ["title", "title"], ["order", "sort_order"], ["content", "content"],
+      ["contentBlocks", "content_blocks"],
       ["videoUrl", "video_url"], ["videoUrls", "video_urls"], ["imageUrl", "image_url"], ["parentModuleId", "parent_module_id"],
       ["prerequisiteModuleId", "prerequisite_module_id"], ["duration", "duration_minutes"],
     ];
@@ -1283,6 +1331,86 @@ export class SupabaseStorage implements IStorage {
     return data ? mapSchoolMembership(required(data, error)!) : undefined;
   }
 
+  async getActiveSchoolEntitlement(
+    schoolId: string,
+    now = new Date(),
+  ): Promise<SchoolPartnershipEntitlement | undefined> {
+    const { data, error } = await this.client
+      .from("school_partnership_entitlements")
+      .select("*")
+      .eq("school_id", schoolId)
+      .eq("status", "active")
+      .lte("starts_at", now.toISOString())
+      .gt("ends_at", now.toISOString())
+      .order("starts_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const row = required(data, error);
+    return row ? mapSchoolEntitlement(row) : undefined;
+  }
+
+  async grantSchoolEntitlement(
+    schoolId: string,
+    actorId: string,
+    grant: SchoolEntitlementGrant,
+  ): Promise<SchoolPartnershipEntitlement> {
+    const { data, error } = await this.client.rpc("create_school_partnership_entitlement", {
+      p_school_id: schoolId,
+      p_actor_id: actorId,
+      p_plan: grant.plan,
+      p_starts_at: grant.startsAt.toISOString(),
+      p_ends_at: grant.endsAt.toISOString(),
+      p_student_addon_blocks: grant.studentAddonBlocks,
+      p_reason: grant.reason,
+    });
+    const row = required(data, error);
+    if (!row) throw new Error("School entitlement could not be created");
+    return mapSchoolEntitlement(row);
+  }
+
+  async getSchoolSeatAssignments(schoolId: string): Promise<SchoolSeatAssignment[]> {
+    const { data, error } = await this.client
+      .from("school_seat_assignments")
+      .select("*")
+      .eq("school_id", schoolId)
+      .eq("status", "active")
+      .order("granted_at", { ascending: true });
+    return (required(data, error) ?? []).map(mapSchoolSeatAssignment);
+  }
+
+  async grantSchoolSeat(
+    schoolId: string,
+    actorId: string,
+    userId: string,
+    role: SchoolSeatRole,
+  ): Promise<SchoolSeatAssignment> {
+    const { data, error } = await this.client.rpc("grant_school_seat", {
+      p_school_id: schoolId,
+      p_actor_id: actorId,
+      p_user_id: userId,
+      p_role: role,
+    });
+    const row = required(data, error);
+    if (!row) throw new Error("School seat could not be assigned");
+    return mapSchoolSeatAssignment(row);
+  }
+
+  async revokeSchoolSeat(
+    schoolId: string,
+    actorId: string,
+    userId: string,
+    role: SchoolSeatRole,
+  ): Promise<boolean> {
+    const { data, error } = await this.client.rpc("revoke_school_seat", {
+      p_school_id: schoolId,
+      p_actor_id: actorId,
+      p_user_id: userId,
+      p_role: role,
+    });
+    if (error) throw new Error(error.message);
+    return data === true;
+  }
+
   async getSchoolMembers(schoolId: string): Promise<SchoolMemberSummary[]> {
     const { data, error } = await this.client
       .from("school_memberships")
@@ -1448,6 +1576,9 @@ export class SupabaseStorage implements IStorage {
     requesterId: string,
     page = 0,
   ): Promise<SchoolPerformanceReport> {
+    if (!(await this.getActiveSchoolEntitlement(schoolId))) {
+      throw new Error("An active school subscription is required to view school performance");
+    }
     const requesterMembership = await this.getSchoolMembership(schoolId, requesterId);
     if (requesterMembership?.role !== "school_admin") {
       throw new Error("School administrator access required");

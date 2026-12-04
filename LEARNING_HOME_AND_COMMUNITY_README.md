@@ -61,6 +61,37 @@ Projects already exist in Learnpedia. Integrate or link them into Strings where 
 
 Important course announcements must remain clearly identified and reliably available to their intended audience. Do not make official announcements depend on feed ranking or users scrolling past unrelated posts.
 
+### School partnerships and Strings
+
+Strings and paid school partnership capabilities are related, but they are separate products and entitlements. The school-partnership plan is documented in [SCHOOL_PARTNERSHIPS_AND_PRIVATE_COURSES_README.md](./SCHOOL_PARTNERSHIPS_AND_PRIVATE_COURSES_README.md).
+
+The recommended boundary is:
+
+- An approved and appropriately verified school may participate in Strings, including publishing as its official school identity, without buying a School Basic or School Pro subscription.
+- A paid school plan unlocks school operations such as student capacity, school dashboards and reports, assignments, and (for Pro) private school courses. It must not be a prerequisite for ordinary social participation.
+- A school join code or invitation establishes a person's school membership; it does not by itself establish the school's verified public identity, grant paid capabilities, or authorize every school member to publish as the school.
+- Learnpedia should verify the school and authorize its representatives before enabling official school-profile posting. Keep this identity/role verification separate from payment status.
+- School posts in Strings must not expose private courses, student records, consent-gated reports, or school-only resources. A post may link to an eligible public course, but course access remains governed by the existing course entitlement rules.
+
+This separation has tradeoffs that need to be accepted explicitly:
+
+| Choice | Benefit | Cost or risk |
+|---|---|---|
+| Allow verified schools to post without a paid plan | Welcomes schools into the community, supports discovery, and avoids making social participation a sales gate | Learnpedia still incurs moderation, support, and storage costs without school subscription revenue |
+| Require verification for official school posts, but not payment | Protects school identity while keeping social access independent of school purchasing | Adds onboarding and review work; a school application approval is not currently a complete document-verification process |
+| Keep paid school tools behind a separate entitlement | Makes the value and limits of Basic/Pro clear and prevents a post or membership from unlocking school services | Requires distinct authorization checks for social actions and paid school operations |
+| Let school posts reach a wider audience | Improves discovery and public recognition of school activity | Raises privacy, safeguarding, consent, moderation, and misrepresentation risks, especially where minors appear |
+
+Recommended launch behavior: verified school accounts can post under Strings' normal moderation and audience rules regardless of paid status; paid entitlements control only paid school tools and learning resources. Begin with a limited audience policy (for example, school followers or a clearly labeled public-school post option) rather than assuming every school post is public. Do not expose student identities or performance data in posts by default.
+
+Still to decide before implementation:
+
+- Whether school posts can be public, visible only to school members, or use both audiences.
+- Who can publish as the school, and how the school owner can add, remove, and audit authorized representatives.
+- What happens to the official profile and existing posts if a school is suspended, unverified, or its representatives leave. A reasonable default is to prevent new official posts while preserving moderation history and applying the normal content-removal policy to existing posts.
+- Whether schools may promote courses or events in the feed, and how promotional content is labeled and moderated.
+- Who funds and operates moderation for unpaid school accounts, and how appeals and abuse reports are handled.
+
 ### Stories
 
 Stories are a possible later format, not a prerequisite for the first Strings release. They could make short-lived learning updates more visible, but should follow a stable feed and baseline safety/moderation capabilities.
@@ -146,6 +177,8 @@ Do not expose student data to schools, organizations, mentors, or other users by
 
 - Who may join and publish in the first release, and how role eligibility is verified
 - Whether the first feed is visible to all authenticated users or limited by school/course
+- Whether verified schools may publish in Strings without a paid partnership, and which post audiences are available to them
+- How official school identities and representatives are verified and managed independently of paid school entitlements
 - What profile details are public, private, or unavailable for minors
 - How posts are edited, deleted, retained, and moderated
 - Which course announcements or activities may appear in Strings and how they are labeled

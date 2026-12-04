@@ -7,8 +7,10 @@ import {
   type InsertUserCourse,
   type CourseEnrollment,
   type School,
+  type SchoolPartnershipEntitlement,
   type SchoolMembership,
   type SchoolWorkspace,
+  type SchoolSeatAssignment,
   type SchoolMemberSummary,
   type SchoolPerformanceConsentRecord,
   type SchoolPerformanceConsentStatus,
@@ -45,9 +47,14 @@ import {
 } from "../shared/schema.js";
 import type { PartnershipInterestInput } from "../shared/partnership-interest.js";
 import type { OrganizationPartnershipInterestInput } from "../shared/organization-partnership-interest.js";
-import type { SchoolMembershipRole } from "../shared/schools.js";
+import type {
+  SchoolEntitlementGrant,
+  SchoolMembershipRole,
+  SchoolSeatRole,
+} from "../shared/schools.js";
 import type { CourseImportPayload } from "../shared/course-import.js";
 import { randomUUID } from "crypto";
+import { getSchoolEntitlementCapacity } from "../shared/school-plans.js";
 import { SupabaseStorage } from "./supabase-storage.js";
 
 export interface IStorage {
@@ -156,6 +163,15 @@ export interface IStorage {
   getUserSchools(userId: string): Promise<SchoolWorkspace[]>;
   getSchoolMembership(schoolId: string, userId: string): Promise<SchoolMembership | undefined>;
   getSchoolMembers(schoolId: string): Promise<SchoolMemberSummary[]>;
+  getActiveSchoolEntitlement(schoolId: string, now?: Date): Promise<SchoolPartnershipEntitlement | undefined>;
+  grantSchoolEntitlement(
+    schoolId: string,
+    actorId: string,
+    grant: SchoolEntitlementGrant,
+  ): Promise<SchoolPartnershipEntitlement>;
+  getSchoolSeatAssignments(schoolId: string): Promise<SchoolSeatAssignment[]>;
+  grantSchoolSeat(schoolId: string, actorId: string, userId: string, role: SchoolSeatRole): Promise<SchoolSeatAssignment>;
+  revokeSchoolSeat(schoolId: string, actorId: string, userId: string, role: SchoolSeatRole): Promise<boolean>;
   createSchoolJoinCode(schoolId: string, createdBy: string, codeHash: string, expiresAt: Date): Promise<string>;
   joinSchoolWithCode(codeHash: string, userId: string): Promise<SchoolMembership>;
   createSchoolInvitation(
@@ -202,6 +218,8 @@ export class MemStorage implements IStorage {
   private partnershipInterests: Map<string, PartnershipInterest>;
   private organizationPartnershipInterests: Map<string, OrganizationPartnershipInterest>;
   private schools: Map<string, School>;
+  private schoolEntitlements: Map<string, SchoolPartnershipEntitlement>;
+  private schoolSeatAssignments: Map<string, SchoolSeatAssignment>;
   private schoolMemberships: Map<string, SchoolMembership>;
   private schoolPerformanceConsents: Map<string, SchoolPerformanceConsentRecord>;
   private schoolJoinCodes: Map<string, { id: string; schoolId: string; codeHash: string; expiresAt: Date; revokedAt: Date | null }>;
@@ -237,6 +255,8 @@ export class MemStorage implements IStorage {
     this.partnershipInterests = new Map();
     this.organizationPartnershipInterests = new Map();
     this.schools = new Map();
+    this.schoolEntitlements = new Map();
+    this.schoolSeatAssignments = new Map();
     this.schoolMemberships = new Map();
     this.schoolPerformanceConsents = new Map();
     this.schoolJoinCodes = new Map();
@@ -438,6 +458,7 @@ export class MemStorage implements IStorage {
 
     modules.forEach((module) => this.modules.set(module.id, {
       ...module,
+      contentBlocks: null,
       videoUrls: module.videoUrl ? [module.videoUrl] : [],
     }));
 
@@ -621,6 +642,7 @@ export class MemStorage implements IStorage {
         title: importedModule.title,
         order: importedModule.order,
         content: importedModule.content,
+        contentBlocks: importedModule.contentBlocks ?? null,
         videoUrls: importedModule.videoUrls,
         imageUrl: null,
         parentModuleId,
@@ -657,6 +679,7 @@ export class MemStorage implements IStorage {
             ? rootOrderOffset + importedModule.order
             : importedModule.order,
           content: importedModule.content,
+          contentBlocks: importedModule.contentBlocks ?? null,
           videoUrls: importedModule.videoUrls,
           imageUrl: null,
           parentModuleId,
@@ -697,10 +720,48 @@ export class MemStorage implements IStorage {
   async deleteModule(id: string): Promise<boolean> {
     const module = this.modules.get(id);
     if (!module) return false;
-    const deleted = this.modules.delete(id);
+    const modulesById = new Map(Array.from(this.modules.values())
+      .filter((item) => item.courseId === module.courseId)
+      .map((item) => [item.id, item]));
+    const deletingIds = new Set([id]);
+    if (module.parentModuleId) {
+      const hasSibling = Array.from(modulesById.values())
+        .some((candidate) => candidate.parentModuleId === module.parentModuleId && candidate.id !== id);
+      if (!hasSibling) deletingIds.add(module.parentModuleId);
+    }
+    let foundChild = true;
+    while (foundChild) {
+      foundChild = false;
+      for (const candidate of Array.from(modulesById.values())) {
+        if (candidate.parentModuleId && deletingIds.has(candidate.parentModuleId) && !deletingIds.has(candidate.id)) {
+          deletingIds.add(candidate.id);
+          foundChild = true;
+        }
+      }
+    }
+
+    for (const [completionId, completion] of Array.from(this.moduleCompletions.entries())) {
+      if (deletingIds.has(completion.moduleId)) this.moduleCompletions.delete(completionId);
+    }
+    const deletingQuizIds = new Set<string>();
+    for (const quiz of Array.from(this.quizzes.values())) {
+      if (deletingIds.has(quiz.moduleId)) {
+        deletingQuizIds.add(quiz.id);
+        this.quizzes.delete(quiz.id);
+      }
+    }
+    for (const [attemptId, attempt] of Array.from(this.quizAttempts.entries())) {
+      if (deletingQuizIds.has(attempt.quizId)) this.quizAttempts.delete(attemptId);
+    }
+    for (const [moduleId, candidate] of Array.from(modulesById.entries())) {
+      if (deletingIds.has(moduleId)) this.modules.delete(moduleId);
+      else if (candidate.prerequisiteModuleId && deletingIds.has(candidate.prerequisiteModuleId)) {
+        this.modules.set(moduleId, { ...candidate, prerequisiteModuleId: null });
+      }
+    }
     const course = this.courses.get(module.courseId);
     if (course) this.courses.set(course.id, { ...course, updatedAt: new Date() });
-    return deleted;
+    return true;
   }
 
   // User Courses
@@ -790,6 +851,7 @@ export class MemStorage implements IStorage {
     const module: Module = {
       ...insertModule,
       id,
+      contentBlocks: insertModule.contentBlocks ?? null,
       videoUrl: insertModule.videoUrl ?? null,
       videoUrls: insertModule.videoUrls ?? (insertModule.videoUrl ? [insertModule.videoUrl] : []),
       imageUrl: insertModule.imageUrl ?? null,
@@ -1433,6 +1495,148 @@ export class MemStorage implements IStorage {
     return membership?.status === "active" ? membership : undefined;
   }
 
+  async getActiveSchoolEntitlement(
+    schoolId: string,
+    now = new Date(),
+  ): Promise<SchoolPartnershipEntitlement | undefined> {
+    return Array.from(this.schoolEntitlements.values())
+      .filter((entitlement) =>
+        entitlement.schoolId === schoolId
+        && entitlement.status === "active"
+        && entitlement.startsAt <= now
+        && entitlement.endsAt > now,
+      )
+      .sort((a, b) => b.startsAt.getTime() - a.startsAt.getTime())[0];
+  }
+
+  async grantSchoolEntitlement(
+    schoolId: string,
+    actorId: string,
+    grant: SchoolEntitlementGrant,
+  ): Promise<SchoolPartnershipEntitlement> {
+    const actor = await this.getUser(actorId);
+    if (actor?.role !== "super_admin") throw new Error("Super administrator access required");
+    const school = this.schools.get(schoolId);
+    if (!school) throw new Error("School not found");
+    if (school.status !== "active") throw new Error("This school is not currently accepting members");
+
+    const overlaps = Array.from(this.schoolEntitlements.values()).some((entitlement) =>
+      entitlement.schoolId === schoolId
+      && entitlement.status === "active"
+      && entitlement.startsAt < grant.endsAt
+      && entitlement.endsAt > grant.startsAt,
+    );
+    if (overlaps) throw new Error("School entitlement dates overlap an existing term");
+
+    const capacity = getSchoolEntitlementCapacity(grant.plan, grant.studentAddonBlocks);
+    const activeSeats = Array.from(this.schoolSeatAssignments.values())
+      .filter((seat) => seat.schoolId === schoolId && seat.status === "active");
+    if (activeSeats.filter((seat) => seat.role === "student").length > capacity.studentLimit) {
+      throw new Error("Current student seats exceed the requested plan capacity");
+    }
+    if (activeSeats.filter((seat) => seat.role === "teacher").length > capacity.teacherLimit) {
+      throw new Error("Current teacher seats exceed the requested plan limit");
+    }
+
+    const entitlement: SchoolPartnershipEntitlement = {
+      id: randomUUID(),
+      schoolId,
+      plan: grant.plan,
+      status: "active",
+      startsAt: grant.startsAt,
+      endsAt: grant.endsAt,
+      studentAddonBlocks: grant.studentAddonBlocks,
+      grantedBy: actorId,
+      grantReason: grant.reason,
+      createdAt: new Date(),
+      revokedAt: null,
+      revokedBy: null,
+      revocationReason: null,
+    };
+    this.schoolEntitlements.set(entitlement.id, entitlement);
+    return entitlement;
+  }
+
+  async getSchoolSeatAssignments(schoolId: string): Promise<SchoolSeatAssignment[]> {
+    return Array.from(this.schoolSeatAssignments.values())
+      .filter((seat) => seat.schoolId === schoolId && seat.status === "active")
+      .sort((a, b) => a.grantedAt.getTime() - b.grantedAt.getTime());
+  }
+
+  async grantSchoolSeat(
+    schoolId: string,
+    actorId: string,
+    userId: string,
+    role: SchoolSeatRole,
+  ): Promise<SchoolSeatAssignment> {
+    const actorMembership = await this.getSchoolMembership(schoolId, actorId);
+    if (actorMembership?.role !== "school_admin") throw new Error("School administrator access required");
+    const member = await this.getSchoolMembership(schoolId, userId);
+    if (member?.role !== role) throw new Error(`An active ${role} school membership is required`);
+    const entitlement = await this.getActiveSchoolEntitlement(schoolId);
+    if (!entitlement) throw new Error("An active school subscription is required to assign seats");
+
+    const existing = Array.from(this.schoolSeatAssignments.values()).find(
+      (seat) =>
+        seat.schoolId === schoolId
+        && seat.userId === userId
+        && seat.role === role
+        && seat.status === "active",
+    );
+    if (existing) return existing;
+
+    const capacity = getSchoolEntitlementCapacity(entitlement.plan, entitlement.studentAddonBlocks);
+    const activeSeats = await this.getSchoolSeatAssignments(schoolId);
+    const roleSeats = activeSeats.filter((seat) => seat.role === role).length;
+    const roleLimit = role === "student" ? capacity.studentLimit : capacity.teacherLimit;
+    if (roleSeats >= roleLimit) {
+      throw new Error(role === "student"
+        ? "School student capacity reached; purchase an additional 50-student block"
+        : "School teacher limit reached");
+    }
+
+    const assignment: SchoolSeatAssignment = {
+      id: randomUUID(),
+      schoolId,
+      userId,
+      role,
+      status: "active",
+      grantedBy: actorId,
+      grantedAt: new Date(),
+      revokedAt: null,
+      revokedBy: null,
+      revocationReason: null,
+    };
+    this.schoolSeatAssignments.set(assignment.id, assignment);
+    return assignment;
+  }
+
+  async revokeSchoolSeat(
+    schoolId: string,
+    actorId: string,
+    userId: string,
+    role: SchoolSeatRole,
+  ): Promise<boolean> {
+    const actorMembership = await this.getSchoolMembership(schoolId, actorId);
+    if (actorMembership?.role !== "school_admin") throw new Error("School administrator access required");
+    const assignment = Array.from(this.schoolSeatAssignments.values()).find(
+      (seat) =>
+        seat.schoolId === schoolId
+        && seat.userId === userId
+        && seat.role === role
+        && seat.status === "active",
+    );
+    if (!assignment) return false;
+    this.schoolSeatAssignments.set(assignment.id, {
+      ...assignment,
+      status: "revoked",
+      revokedAt: new Date(),
+      revokedBy: actorId,
+      revocationReason: "Revoked by school administrator",
+    });
+    return true;
+  }
+
   async getSchoolMembers(schoolId: string): Promise<SchoolMemberSummary[]> {
     return Array.from(this.schoolMemberships.values())
       .filter((membership) => membership.schoolId === schoolId && membership.status === "active")
@@ -1546,6 +1750,7 @@ export class MemStorage implements IStorage {
     if (!membership || membership.status !== "active") return false;
     this.schoolMemberships.set(key, { ...membership, status: "left" });
     this.revokeActiveSchoolPerformanceConsent(schoolId, userId);
+    this.revokeActiveSchoolSeats(schoolId, userId, null, "School membership ended or role changed");
     return true;
   }
 
@@ -1555,6 +1760,7 @@ export class MemStorage implements IStorage {
     if (!membership || membership.status !== "active") return false;
     this.schoolMemberships.set(key, { ...membership, status: "removed" });
     this.revokeActiveSchoolPerformanceConsent(schoolId, userId);
+    this.revokeActiveSchoolSeats(schoolId, userId, null, "School membership ended or role changed");
     return true;
   }
 
@@ -1563,6 +1769,26 @@ export class MemStorage implements IStorage {
     for (const [id, consent] of Array.from(this.schoolPerformanceConsents.entries())) {
       if (consent.schoolId === schoolId && consent.userId === userId && !consent.revokedAt) {
         this.schoolPerformanceConsents.set(id, { ...consent, revokedAt });
+      }
+    }
+  }
+
+  private revokeActiveSchoolSeats(
+    schoolId: string,
+    userId: string,
+    revokedBy: string | null,
+    revocationReason: string,
+  ) {
+    const revokedAt = new Date();
+    for (const [id, seat] of Array.from(this.schoolSeatAssignments.entries())) {
+      if (seat.schoolId === schoolId && seat.userId === userId && seat.status === "active") {
+        this.schoolSeatAssignments.set(id, {
+          ...seat,
+          status: "revoked",
+          revokedAt,
+          revokedBy,
+          revocationReason,
+        });
       }
     }
   }
@@ -1628,6 +1854,9 @@ export class MemStorage implements IStorage {
     requesterId: string,
     page = 0,
   ): Promise<SchoolPerformanceReport> {
+    if (!(await this.getActiveSchoolEntitlement(schoolId))) {
+      throw new Error("An active school subscription is required to view school performance");
+    }
     const requesterMembership = await this.getSchoolMembership(schoolId, requesterId);
     if (requesterMembership?.role !== "school_admin") {
       throw new Error("School administrator access required");

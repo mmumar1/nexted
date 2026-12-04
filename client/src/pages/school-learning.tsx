@@ -1,0 +1,1213 @@
+import { useEffect, useMemo, useState } from "react";
+import { Link } from "wouter";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Archive, ArchiveRestore, ArrowLeft, BookOpen, CheckCircle2, Download, Pencil, Plus, School, Trash2 } from "lucide-react";
+import { Navbar } from "@/components/navbar";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { LessonContentBlockEditor, LessonContentBlocks, LessonContentPrintSheet, printLessonAsPdf } from "@/components/course/lesson-content-blocks";
+import { SchoolLearningResources } from "@/components/school/school-learning-resources";
+import { QuizMarkdownContent } from "@/components/quiz/quiz-markdown";
+import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/lib/auth-context";
+import { apiRequest } from "@/lib/queryClient";
+import type { LessonContentBlock } from "@shared/lesson-content";
+import type { CourseImportPayload } from "@shared/course-import";
+import type { SchoolClass } from "@shared/school-classes";
+import type { SchoolWorkspace } from "@shared/schema";
+import type {
+  SchoolPrivateCourseLessonProgress,
+  SchoolPrivateCourseModule,
+  SchoolPrivateCourseQuizAttemptResult,
+  SchoolPrivateCourseQuizLearnerSummary,
+  SchoolPrivateCourseQuizQuestion,
+  SchoolPrivateCourseQuizSave,
+  SchoolPrivateCourseQuizSummary,
+  SchoolPrivateCourseStudentProgress,
+  SchoolPrivateCourseSummary,
+} from "@shared/school-courses";
+
+interface EligibleStudent {
+  userId: string;
+  fullName: string;
+}
+
+interface DraftLesson {
+  id: string;
+  title: string;
+  content: string;
+  contentBlocks: LessonContentBlock[];
+}
+
+interface DraftModule {
+  id: string;
+  title: string;
+  lessons: DraftLesson[];
+}
+
+interface SchoolCourseDetail {
+  course: SchoolPrivateCourseSummary;
+  modules: SchoolPrivateCourseModule[];
+  quizzes: (SchoolPrivateCourseQuizSummary | SchoolPrivateCourseQuizLearnerSummary)[];
+  lessonProgress: Record<string, SchoolPrivateCourseLessonProgress>;
+  canInteract: boolean;
+  rosterStudentIds?: string[];
+  classTargetIds?: string[];
+}
+
+interface SchoolCourseProgressReport {
+  courseId: string;
+  students: SchoolPrivateCourseStudentProgress[];
+}
+
+interface SchoolQuizEditorDraft {
+  title: string;
+  passScore: string;
+  questions: SchoolPrivateCourseQuizQuestion[];
+}
+
+interface SchoolLearningCapabilities {
+  plan: "basic" | "pro";
+}
+
+interface SchoolModuleEditDraft {
+  id: string;
+  isLesson: boolean;
+  title: string;
+  sortOrder: string;
+  content: string;
+  contentBlocks: LessonContentBlock[];
+  videoUrls: string;
+  durationMinutes: string;
+}
+
+const createLesson = (): DraftLesson => ({
+  id: crypto.randomUUID(),
+  title: "",
+  content: "",
+  contentBlocks: [],
+});
+
+const createModule = (): DraftModule => ({
+  id: crypto.randomUUID(),
+  title: "",
+  lessons: [createLesson()],
+});
+
+const createQuizQuestion = (): SchoolPrivateCourseQuizQuestion => ({
+  id: crypto.randomUUID(),
+  question: "",
+  options: ["", "", "", ""],
+  correctAnswer: 1,
+  correctAnswerBase: 1,
+});
+
+export default function SchoolLearningPage() {
+  const { user, isAuthenticated } = useAuth();
+  const queryClient = useQueryClient();
+  const { toast } = useToast();
+  const [selectedSchoolId, setSelectedSchoolId] = useState("");
+  const [selectedCourseId, setSelectedCourseId] = useState("");
+  const [selectedLessonId, setSelectedLessonId] = useState("");
+  const [courseTitle, setCourseTitle] = useState("");
+  const [courseDescription, setCourseDescription] = useState("");
+  const [editingCourse, setEditingCourse] = useState(false);
+  const [courseEditTitle, setCourseEditTitle] = useState("");
+  const [courseEditDescription, setCourseEditDescription] = useState("");
+  const [rosterStudentIds, setRosterStudentIds] = useState<string[]>([]);
+  const [courseClassIds, setCourseClassIds] = useState<string[]>([]);
+  const [moduleEditDraft, setModuleEditDraft] = useState<SchoolModuleEditDraft | null>(null);
+  const [draftModules, setDraftModules] = useState<DraftModule[]>([createModule()]);
+  const [studentIds, setStudentIds] = useState<string[]>([]);
+  const [classIds, setClassIds] = useState<string[]>([]);
+  const [quizEditor, setQuizEditor] = useState<SchoolQuizEditorDraft>({
+    title: "",
+    passScore: "70",
+    questions: [createQuizQuestion()],
+  });
+  const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
+  const [quizResult, setQuizResult] = useState<SchoolPrivateCourseQuizAttemptResult | null>(null);
+
+  useEffect(() => {
+    if (!isAuthenticated) window.location.assign("/login");
+  }, [isAuthenticated]);
+
+  const schools = useQuery<SchoolWorkspace[]>({
+    queryKey: ["/api/schools", user?.id],
+    queryFn: () => apiRequest("GET", "/api/schools"),
+    enabled: isAuthenticated && !!user?.id,
+  });
+
+  useEffect(() => {
+    if (!selectedSchoolId && schools.data?.length) setSelectedSchoolId(schools.data[0].id);
+    if (selectedSchoolId && schools.data && !schools.data.some((school) => school.id === selectedSchoolId)) {
+      setSelectedSchoolId(schools.data[0]?.id ?? "");
+    }
+  }, [schools.data, selectedSchoolId]);
+
+  const selectedSchool = schools.data?.find((school) => school.id === selectedSchoolId);
+  const isSchoolStaff = selectedSchool?.role === "school_admin" || selectedSchool?.role === "teacher";
+  const capabilities = useQuery<SchoolLearningCapabilities>({
+    queryKey: ["/api/schools", selectedSchoolId, "learning", "capabilities"],
+    queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/capabilities`),
+    enabled: !!selectedSchoolId && !!isSchoolStaff,
+  });
+  const isSchoolPro = capabilities.data?.plan === "pro";
+  const courses = useQuery<SchoolPrivateCourseSummary[]>({
+    queryKey: ["/api/schools", selectedSchoolId, "learning", "courses"],
+    queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/courses`),
+    enabled: !!selectedSchoolId,
+  });
+  const eligibleStudents = useQuery<EligibleStudent[]>({
+    queryKey: ["/api/schools", selectedSchoolId, "learning", "students"],
+    queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/students`),
+    enabled: !!selectedSchoolId && !!isSchoolStaff,
+  });
+  const schoolClasses = useQuery<SchoolClass[]>({
+    queryKey: ["/api/schools", selectedSchoolId, "learning", "classes"],
+    queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/classes`),
+    enabled: !!selectedSchoolId && !!isSchoolStaff,
+  });
+  const courseDetail = useQuery<SchoolCourseDetail>({
+    queryKey: ["/api/schools", selectedSchoolId, "learning", "courses", selectedCourseId],
+    queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}`),
+    enabled: !!selectedSchoolId && !!selectedCourseId,
+  });
+  const courseProgress = useQuery<SchoolCourseProgressReport>({
+    queryKey: ["/api/schools", selectedSchoolId, "learning", "courses", selectedCourseId, "progress"],
+    queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}/progress`),
+    enabled: !!selectedSchoolId && !!selectedCourseId && !!isSchoolStaff && !!isSchoolPro,
+  });
+
+  useEffect(() => {
+    if (!courses.data?.length) {
+      setSelectedCourseId("");
+      setModuleEditDraft(null);
+      return;
+    }
+    if (!courses.data.some((course) => course.id === selectedCourseId)) {
+      setSelectedCourseId(courses.data[0].id);
+    }
+  }, [courses.data, selectedCourseId]);
+
+  useEffect(() => {
+    if (!courseDetail.data) return;
+    setCourseEditTitle(courseDetail.data.course.title);
+    setCourseEditDescription(courseDetail.data.course.description);
+    setRosterStudentIds(courseDetail.data.rosterStudentIds ?? []);
+    setCourseClassIds(courseDetail.data.classTargetIds ?? []);
+  }, [courseDetail.dataUpdatedAt, courseDetail.data]);
+
+  const lessonModules = useMemo(
+    () => (courseDetail.data?.modules ?? []).filter((module) => module.parent_module_id),
+    [courseDetail.data?.modules],
+  );
+  const activeLesson = lessonModules.find((module) => module.id === selectedLessonId) ?? lessonModules[0];
+  const activeModule = activeLesson
+    ? courseDetail.data?.modules.find((module) => module.id === activeLesson.parent_module_id)
+    : undefined;
+  const activeQuiz = courseDetail.data?.quizzes.find((quiz) => quiz.module_id === activeLesson?.id);
+  const activeLessonProgress = activeLesson
+    ? courseDetail.data?.lessonProgress[activeLesson.id]
+    : undefined;
+
+  useEffect(() => {
+    const quiz = courseDetail.data?.quizzes.find((item) => item.module_id === activeLesson?.id);
+    setQuizEditor(quiz
+      ? {
+        title: quiz.title,
+        passScore: String(quiz.pass_score),
+        questions: quiz.questions.map((question) => ({
+          ...question,
+          correctAnswer: "correctAnswer" in question ? question.correctAnswer : 1,
+        })),
+      }
+      : { title: "", passScore: "70", questions: [createQuizQuestion()] });
+    setQuizAnswers({});
+    setQuizResult(null);
+  }, [selectedCourseId, activeLesson?.id]);
+
+  useEffect(() => {
+    if (activeLesson && activeLesson.id !== selectedLessonId) setSelectedLessonId(activeLesson.id);
+  }, [activeLesson, selectedLessonId]);
+
+  const createCourse = useMutation({
+    mutationFn: () => {
+      const modules: CourseImportPayload["modules"] = [];
+      draftModules.forEach((module, moduleIndex) => {
+        const parentIndex = modules.length;
+        modules.push({
+          title: module.title,
+          order: moduleIndex + 1,
+          content: "",
+          contentBlocks: [],
+          videoUrls: [],
+          parentIndex: null,
+        });
+        module.lessons.forEach((lesson, lessonIndex) => {
+          modules.push({
+            title: lesson.title,
+            order: lessonIndex + 1,
+            content: lesson.content,
+            contentBlocks: lesson.contentBlocks,
+            videoUrls: [],
+            parentIndex,
+          });
+        });
+      });
+      return apiRequest(
+        "POST",
+        `/api/schools/${selectedSchoolId}/learning/courses`,
+        { title: courseTitle, description: courseDescription, modules, studentIds, classIds },
+      );
+    },
+    onSuccess: async (created: SchoolPrivateCourseSummary) => {
+      await queryClient.invalidateQueries({ queryKey: ["/api/schools", selectedSchoolId, "learning", "courses"] });
+      setSelectedCourseId(created.id);
+      setCourseTitle("");
+      setCourseDescription("");
+      setDraftModules([createModule()]);
+      setStudentIds([]);
+      setClassIds([]);
+      toast({ title: "Private course created", description: "The course is available only to assigned students and classes." });
+    },
+    onError: (error: Error) => toast({ title: "Could not create school course", description: error.message, variant: "destructive" }),
+  });
+
+  const invalidateSelectedCourse = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["/api/schools", selectedSchoolId, "learning", "courses"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/schools", selectedSchoolId, "learning", "courses", selectedCourseId] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/schools", selectedSchoolId, "learning", "courses", selectedCourseId, "progress"] }),
+    ]);
+  };
+
+  const updateCourse = useMutation({
+    mutationFn: () => apiRequest("PATCH", `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}`, {
+      title: courseEditTitle,
+      description: courseEditDescription,
+    }),
+    onSuccess: async () => {
+      await invalidateSelectedCourse();
+      setEditingCourse(false);
+      toast({ title: "Course details saved" });
+    },
+    onError: (error: Error) => toast({ title: "Could not update course", description: error.message, variant: "destructive" }),
+  });
+
+  const updateCourseStatus = useMutation({
+    mutationFn: (status: "published" | "archived") => apiRequest(
+      "PATCH",
+      `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}/status`,
+      { status },
+    ),
+    onSuccess: async (_course, status) => {
+      await invalidateSelectedCourse();
+      toast({ title: status === "archived" ? "Course archived" : "Course restored" });
+    },
+    onError: (error: Error) => toast({ title: "Could not update course status", description: error.message, variant: "destructive" }),
+  });
+
+  const updateRoster = useMutation({
+    mutationFn: () => apiRequest(
+      "PUT",
+      `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}/roster`,
+      { studentIds: rosterStudentIds },
+    ),
+    onSuccess: async () => {
+      await invalidateSelectedCourse();
+      toast({ title: "Course roster saved", description: "Removed students retain read access for the 28-day grace period." });
+    },
+    onError: (error: Error) => toast({ title: "Could not update course roster", description: error.message, variant: "destructive" }),
+  });
+
+  const updateClassTargets = useMutation({
+    mutationFn: () => apiRequest(
+      "PUT",
+      `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}/class-targets`,
+      { classIds: courseClassIds },
+    ),
+    onSuccess: async () => {
+      await invalidateSelectedCourse();
+      toast({ title: "Course class assignments saved", description: "Students added through a class keep read access for 28 days after leaving it." });
+    },
+    onError: (error: Error) => toast({ title: "Could not update class assignments", description: error.message, variant: "destructive" }),
+  });
+
+  const updatePrivateModule = useMutation({
+    mutationFn: () => {
+      if (!moduleEditDraft) throw new Error("Choose a course module to edit");
+      return apiRequest(
+        "PATCH",
+        `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}/modules/${moduleEditDraft.id}`,
+        {
+          title: moduleEditDraft.title,
+          sortOrder: Number(moduleEditDraft.sortOrder),
+          ...(moduleEditDraft.isLesson ? {
+            content: moduleEditDraft.content,
+            contentBlocks: moduleEditDraft.contentBlocks,
+            videoUrls: moduleEditDraft.videoUrls.split(/\r?\n/).map((video) => video.trim()).filter(Boolean),
+          } : {}),
+          durationMinutes: Number(moduleEditDraft.durationMinutes),
+        },
+      );
+    },
+    onSuccess: async () => {
+      await invalidateSelectedCourse();
+      setModuleEditDraft(null);
+      toast({ title: "Course module saved" });
+    },
+    onError: (error: Error) => toast({ title: "Could not save module", description: error.message, variant: "destructive" }),
+  });
+
+  const deletePrivateModule = useMutation({
+    mutationFn: (moduleId: string) => apiRequest(
+      "DELETE",
+      `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}/modules/${moduleId}`,
+    ),
+    onSuccess: async () => {
+      await invalidateSelectedCourse();
+      setSelectedLessonId("");
+      setModuleEditDraft(null);
+      toast({ title: "Course module deleted", description: "The selected module and its lessons were removed." });
+    },
+    onError: (error: Error) => toast({ title: "Could not delete module", description: error.message, variant: "destructive" }),
+  });
+
+  const savePrivateQuiz = useMutation({
+    mutationFn: () => {
+      if (!activeLesson) throw new Error("Choose a lesson to add a quiz");
+      const payload: SchoolPrivateCourseQuizSave = {
+        title: quizEditor.title,
+        passScore: Number(quizEditor.passScore),
+        questions: quizEditor.questions,
+      };
+      return apiRequest(
+        "PUT",
+        `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}/modules/${activeLesson.id}/quiz`,
+        payload,
+      );
+    },
+    onSuccess: async () => {
+      await invalidateSelectedCourse();
+      toast({ title: "Lesson quiz saved", description: "Learners must pass the latest quiz revision to complete this lesson." });
+    },
+    onError: (error: Error) => toast({ title: "Could not save quiz", description: error.message, variant: "destructive" }),
+  });
+
+  const archivePrivateQuiz = useMutation({
+    mutationFn: () => {
+      if (!activeLesson) throw new Error("Choose a lesson to archive its quiz");
+      return apiRequest(
+        "DELETE",
+        `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}/modules/${activeLesson.id}/quiz`,
+      );
+    },
+    onSuccess: async () => {
+      await invalidateSelectedCourse();
+      toast({ title: "Lesson quiz archived", description: "Learners may now complete this lesson without a quiz." });
+    },
+    onError: (error: Error) => toast({ title: "Could not archive quiz", description: error.message, variant: "destructive" }),
+  });
+
+  const submitPrivateQuiz = useMutation({
+    mutationFn: () => {
+      if (!activeLesson) throw new Error("Choose a lesson to submit its quiz");
+      return apiRequest(
+        "POST",
+        `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}/modules/${activeLesson.id}/quiz/attempts`,
+        { answers: quizAnswers },
+      );
+    },
+    onSuccess: async (result: SchoolPrivateCourseQuizAttemptResult) => {
+      setQuizResult(result);
+      await invalidateSelectedCourse();
+    },
+    onError: (error: Error) => toast({ title: "Could not submit quiz", description: error.message, variant: "destructive" }),
+  });
+
+  const completePrivateLesson = useMutation({
+    mutationFn: () => {
+      if (!activeLesson) throw new Error("Choose a lesson to mark complete");
+      return apiRequest(
+        "POST",
+        `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}/modules/${activeLesson.id}/complete`,
+      );
+    },
+    onSuccess: async () => {
+      await invalidateSelectedCourse();
+      toast({ title: "Lesson completed" });
+    },
+    onError: (error: Error) => toast({ title: "Could not complete lesson", description: error.message, variant: "destructive" }),
+  });
+
+  const updateModule = (moduleId: string, update: Partial<DraftModule>) => {
+    setDraftModules((modules) => modules.map((module) => module.id === moduleId ? { ...module, ...update } : module));
+  };
+
+  const updateLesson = (moduleId: string, lessonId: string, update: Partial<DraftLesson>) => {
+    setDraftModules((modules) => modules.map((module) => module.id === moduleId
+      ? { ...module, lessons: module.lessons.map((lesson) => lesson.id === lessonId ? { ...lesson, ...update } : lesson) }
+      : module));
+  };
+
+  const toggleStudent = (studentId: string) => {
+    setStudentIds((selected) => selected.includes(studentId)
+      ? selected.filter((id) => id !== studentId)
+      : [...selected, studentId]);
+  };
+
+  const toggleClass = (classId: string) => {
+    setClassIds((selected) => selected.includes(classId)
+      ? selected.filter((id) => id !== classId)
+      : [...selected, classId]);
+  };
+
+  const toggleCourseClass = (classId: string) => {
+    setCourseClassIds((selected) => selected.includes(classId)
+      ? selected.filter((id) => id !== classId)
+      : [...selected, classId]);
+  };
+
+  const toggleRosterStudent = (studentId: string) => {
+    setRosterStudentIds((selected) => selected.includes(studentId)
+      ? selected.filter((id) => id !== studentId)
+      : [...selected, studentId]);
+  };
+
+  const editSavedModule = (module: SchoolPrivateCourseModule) => {
+    setModuleEditDraft({
+      id: module.id,
+      isLesson: !!module.parent_module_id,
+      title: module.title,
+      sortOrder: String(module.sort_order),
+      content: module.content,
+      contentBlocks: module.content_blocks ?? [],
+      videoUrls: module.video_urls.join("\n"),
+      durationMinutes: String(module.duration_minutes),
+    });
+  };
+
+  const updateQuizQuestion = (questionId: string, update: Partial<SchoolPrivateCourseQuizQuestion>) => {
+    setQuizEditor((editor) => ({
+      ...editor,
+      questions: editor.questions.map((question) => question.id === questionId ? { ...question, ...update } : question),
+    }));
+  };
+
+  const updateQuizOption = (questionId: string, optionIndex: number, value: string) => {
+    const question = quizEditor.questions.find((item) => item.id === questionId);
+    if (!question) return;
+    updateQuizQuestion(questionId, {
+      options: question.options.map((option, index) => index === optionIndex ? value : option),
+    });
+  };
+
+  const handleCreateCourse = () => {
+    const hasMissingCourseField = !courseTitle.trim() || !courseDescription.trim();
+    const hasMissingModuleOrLesson = draftModules.some((module) =>
+      !module.title.trim() || !module.lessons.length || module.lessons.some((lesson) => !lesson.title.trim() || !lesson.content.trim()),
+    );
+    if (hasMissingCourseField || hasMissingModuleOrLesson || (!studentIds.length && !classIds.length)) {
+      toast({
+        title: "Complete the course details",
+        description: "Add a course title and description, a title and explanation for every lesson, and assign at least one student or class.",
+        variant: "destructive",
+      });
+      return;
+    }
+    createCourse.mutate();
+  };
+
+  if (!user) return null;
+
+  return (
+    <div className="min-h-screen bg-background">
+      <Navbar />
+      <main className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
+        <header className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-sm font-medium text-primary">School learning</p>
+            <h1 className="mt-1 text-3xl font-bold">Private courses</h1>
+            <p className="mt-2 text-muted-foreground">School courses use the same interactive lessons as Learnpedia courses, but remain private to assigned students.</p>
+          </div>
+          <Button asChild variant="outline"><Link href="/schools"><ArrowLeft className="mr-2 h-4 w-4" />My schools</Link></Button>
+        </header>
+
+        {schools.isLoading ? <p className="text-muted-foreground">Loading your schools…</p> : null}
+        {schools.error ? <p role="alert" className="text-sm text-destructive">{schools.error.message}</p> : null}
+        {!schools.isLoading && !schools.data?.length ? (
+          <Card><CardContent className="py-8 text-center">
+            <School className="mx-auto mb-3 h-8 w-8 text-muted-foreground" />
+            <p>You are not currently a member of a school.</p>
+            <Button asChild variant="ghost"><Link href="/schools">Join or manage a school</Link></Button>
+          </CardContent></Card>
+        ) : null}
+
+        {schools.data && schools.data.length > 0 && (
+          <>
+            <Card>
+              <CardContent className="pt-6">
+                <Label htmlFor="school-learning-select">School</Label>
+                <select
+                  id="school-learning-select"
+                  className="mt-2 h-10 w-full rounded-md border bg-background px-3 text-sm"
+                  value={selectedSchoolId}
+                  onChange={(event) => {
+                    setSelectedSchoolId(event.currentTarget.value);
+                    setSelectedCourseId("");
+                  }}
+                >
+                  {schools.data.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}
+                </select>
+              </CardContent>
+            </Card>
+
+            <SchoolLearningResources schoolId={selectedSchoolId} isStaff={!!isSchoolStaff} />
+
+            {isSchoolStaff && capabilities.isLoading && (
+              <p className="text-sm text-muted-foreground">Checking school learning plan…</p>
+            )}
+            {isSchoolStaff && capabilities.error && (
+              <p role="alert" className="text-sm text-destructive">{capabilities.error.message}</p>
+            )}
+
+            {isSchoolPro && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2"><Plus className="h-5 w-5" />Create a private course</CardTitle>
+                  <CardDescription>Available to School Pro staff. Assign eligible students, active classes, or both.</CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-5">
+                  <div className="grid gap-4 md:grid-cols-2">
+                    <label className="grid gap-2 text-sm font-medium">Course title
+                      <Input value={courseTitle} maxLength={200} onChange={(event) => setCourseTitle(event.currentTarget.value)} />
+                    </label>
+                    <label className="grid gap-2 text-sm font-medium">Short description
+                      <Input value={courseDescription} maxLength={2000} onChange={(event) => setCourseDescription(event.currentTarget.value)} />
+                    </label>
+                  </div>
+                  <div className="space-y-4">
+                    {draftModules.map((module, moduleIndex) => (
+                      <section key={module.id} className="space-y-4 rounded-lg border p-4">
+                        <div className="flex items-end gap-3">
+                          <label className="grid flex-1 gap-2 text-sm font-medium">Module {moduleIndex + 1} title
+                            <Input value={module.title} maxLength={200} onChange={(event) => updateModule(module.id, { title: event.currentTarget.value })} />
+                          </label>
+                          {draftModules.length > 1 && (
+                            <Button type="button" variant="ghost" size="icon" aria-label={`Remove module ${moduleIndex + 1}`} onClick={() => setDraftModules((items) => items.filter((item) => item.id !== module.id))}>
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          )}
+                        </div>
+                        {module.lessons.map((lesson, lessonIndex) => (
+                          <section key={lesson.id} className="space-y-3 rounded-md bg-muted/30 p-4">
+                            <div className="flex items-end gap-3">
+                              <label className="grid flex-1 gap-2 text-sm font-medium">Lesson {lessonIndex + 1} title
+                                <Input value={lesson.title} maxLength={200} onChange={(event) => updateLesson(module.id, lesson.id, { title: event.currentTarget.value })} />
+                              </label>
+                              {module.lessons.length > 1 && (
+                                <Button type="button" variant="ghost" size="icon" aria-label={`Remove lesson ${lessonIndex + 1}`} onClick={() => updateModule(module.id, { lessons: module.lessons.filter((item) => item.id !== lesson.id) })}>
+                                  <Trash2 className="h-4 w-4" />
+                                </Button>
+                              )}
+                            </div>
+                            <Textarea
+                              value={lesson.content}
+                              maxLength={30_000}
+                              placeholder="Write the lesson explanation. Markdown formatting is supported."
+                              aria-label={`Lesson ${lessonIndex + 1} explanation`}
+                              onChange={(event) => updateLesson(module.id, lesson.id, { content: event.currentTarget.value })}
+                            />
+                            <LessonContentBlockEditor
+                              value={lesson.contentBlocks}
+                              onChange={(contentBlocks) => updateLesson(module.id, lesson.id, { contentBlocks })}
+                            />
+                          </section>
+                        ))}
+                        <Button type="button" variant="outline" size="sm" onClick={() => updateModule(module.id, { lessons: [...module.lessons, createLesson()] })}>
+                          <Plus className="mr-2 h-4 w-4" />Add lesson
+                        </Button>
+                      </section>
+                    ))}
+                    <Button type="button" variant="outline" onClick={() => setDraftModules((modules) => [...modules, createModule()])}>
+                      <Plus className="mr-2 h-4 w-4" />Add module
+                    </Button>
+                  </div>
+
+                  <fieldset className="space-y-2">
+                    <legend className="text-sm font-semibold">Assign to individual students (optional)</legend>
+                    {eligibleStudents.isLoading && <p className="text-sm text-muted-foreground">Loading eligible students…</p>}
+                    {eligibleStudents.error && <p className="text-sm text-destructive">{eligibleStudents.error.message}</p>}
+                    {!eligibleStudents.isLoading && !eligibleStudents.error && !eligibleStudents.data?.length && (
+                      <p className="text-sm text-muted-foreground">No eligible students yet. Add members and assign student seats in My schools first.</p>
+                    )}
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {eligibleStudents.data?.map((student) => (
+                        <label key={student.userId} className="flex items-center gap-2 rounded-md border p-3 text-sm">
+                          <input type="checkbox" checked={studentIds.includes(student.userId)} onChange={() => toggleStudent(student.userId)} />
+                          {student.fullName}
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                  <fieldset className="space-y-2">
+                    <legend className="text-sm font-semibold">Assign to classes (optional)</legend>
+                    {schoolClasses.isLoading && <p className="text-sm text-muted-foreground">Loading classes…</p>}
+                    {schoolClasses.error && <p role="alert" className="text-sm text-destructive">{schoolClasses.error.message}</p>}
+                    {!schoolClasses.isLoading && !schoolClasses.error && !schoolClasses.data?.some((schoolClass) => schoolClass.status === "active") && (
+                      <p className="text-sm text-muted-foreground">Create an active school class before assigning a course to a class.</p>
+                    )}
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {schoolClasses.data?.filter((schoolClass) => schoolClass.status === "active").map((schoolClass) => (
+                        <label key={schoolClass.id} className="flex items-center gap-2 rounded-md border p-3 text-sm">
+                          <input type="checkbox" checked={classIds.includes(schoolClass.id)} onChange={() => toggleClass(schoolClass.id)} />
+                          {schoolClass.name} · {schoolClass.academic_year} ({schoolClass.student_ids?.length ?? 0} students)
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                  <Button
+                    disabled={createCourse.isPending || eligibleStudents.isLoading || schoolClasses.isLoading || (!studentIds.length && !classIds.length)}
+                    onClick={handleCreateCourse}
+                  >
+                    {createCourse.isPending ? "Creating course…" : "Create and assign course"}
+                  </Button>
+                </CardContent>
+              </Card>
+            )}
+
+            {courses.isLoading && <p className="text-muted-foreground">Loading private courses…</p>}
+            {courses.error && <p role="alert" className="text-sm text-destructive">{courses.error.message}</p>}
+            {!courses.isLoading && !courses.error && !courses.data?.length && (!isSchoolStaff || isSchoolPro) && (
+              <Card><CardContent className="py-8 text-center text-muted-foreground">
+                <BookOpen className="mx-auto mb-3 h-8 w-8" />
+                {isSchoolStaff
+                  ? "No private courses are available. An active School Pro term is required to create them."
+                  : "Your school has not assigned any private courses to you yet."}
+              </CardContent></Card>
+            )}
+
+            {!!courses.data?.length && (
+              <div className="grid gap-5 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.4fr)]">
+                <Card>
+                  <CardHeader><CardTitle>Your school courses</CardTitle></CardHeader>
+                  <CardContent className="space-y-2">
+                    {courses.data.map((course) => (
+                      <Button
+                        key={course.id}
+                        type="button"
+                        variant={selectedCourseId === course.id ? "secondary" : "outline"}
+                        className="h-auto w-full justify-start whitespace-normal py-3 text-left"
+                        onClick={() => {
+                          setSelectedCourseId(course.id);
+                          setSelectedLessonId("");
+                          setEditingCourse(false);
+                          setModuleEditDraft(null);
+                        }}
+                      >
+                        <span>
+                          <span className="block font-semibold">{course.title}</span>
+                          <span className="mt-1 block text-xs font-normal opacity-80">{course.description}</span>
+                          {course.status === "archived" && <span className="mt-1 block text-xs font-semibold">Archived</span>}
+                        </span>
+                      </Button>
+                    ))}
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <CardTitle>{courseDetail.data?.course.title ?? "Course lessons"}</CardTitle>
+                        <CardDescription>{courseDetail.data?.course.description}</CardDescription>
+                        {courseDetail.data?.course.status === "archived" && (
+                          <p className="mt-2 text-sm font-medium text-amber-700 dark:text-amber-400">Archived — rostered students retain read access for up to 28 days.</p>
+                        )}
+                      </div>
+                      {isSchoolStaff && courseDetail.data && (
+                        <div className="flex flex-wrap gap-2">
+                          <Button type="button" variant="outline" size="sm" onClick={() => setEditingCourse((editing) => !editing)}>
+                            <Pencil className="mr-2 h-4 w-4" />Edit details
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={updateCourseStatus.isPending}
+                            onClick={() => {
+                              const nextStatus = courseDetail.data!.course.status === "archived" ? "published" : "archived";
+                              if (nextStatus === "archived" && !window.confirm("Archive this course? Rostered students retain read access for up to 28 days.")) return;
+                              updateCourseStatus.mutate(nextStatus);
+                            }}
+                          >
+                            {courseDetail.data.course.status === "archived"
+                              ? <><ArchiveRestore className="mr-2 h-4 w-4" />Restore</>
+                              : <><Archive className="mr-2 h-4 w-4" />Archive</>}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </CardHeader>
+                  <CardContent>
+                    {courseDetail.isLoading && <p className="text-sm text-muted-foreground">Loading course…</p>}
+                    {courseDetail.error && <p role="alert" className="text-sm text-destructive">{courseDetail.error.message}</p>}
+                    {courseDetail.data && (
+                      <div className="space-y-5">
+                        {editingCourse && isSchoolStaff && (
+                          <section className="space-y-3 rounded-lg border p-4">
+                            <label className="grid gap-2 text-sm font-medium">Course title
+                              <Input value={courseEditTitle} maxLength={200} onChange={(event) => setCourseEditTitle(event.currentTarget.value)} />
+                            </label>
+                            <label className="grid gap-2 text-sm font-medium">Description
+                              <Textarea value={courseEditDescription} maxLength={2000} onChange={(event) => setCourseEditDescription(event.currentTarget.value)} />
+                            </label>
+                            <div className="flex gap-2">
+                              <Button type="button" disabled={updateCourse.isPending} onClick={() => updateCourse.mutate()}>
+                                {updateCourse.isPending ? "Saving…" : "Save details"}
+                              </Button>
+                              <Button type="button" variant="outline" onClick={() => setEditingCourse(false)}>Cancel</Button>
+                            </div>
+                          </section>
+                        )}
+                        {isSchoolStaff && (
+                          <fieldset className="space-y-3 rounded-lg border p-4">
+                            <legend className="px-1 text-sm font-semibold">Assigned students</legend>
+                            {eligibleStudents.isLoading && <p className="text-sm text-muted-foreground">Loading eligible students…</p>}
+                            {eligibleStudents.error && <p role="alert" className="text-sm text-destructive">{eligibleStudents.error.message}</p>}
+                            {!eligibleStudents.isLoading && !eligibleStudents.error && !eligibleStudents.data?.length && (
+                              <p className="text-sm text-muted-foreground">No eligible students. Assign student seats in My schools first.</p>
+                            )}
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              {eligibleStudents.data?.map((student) => (
+                                <label key={student.userId} className="flex items-center gap-2 rounded-md border p-3 text-sm">
+                                  <input
+                                    type="checkbox"
+                                    checked={rosterStudentIds.includes(student.userId)}
+                                    onChange={() => toggleRosterStudent(student.userId)}
+                                  />
+                                  {student.fullName}
+                                </label>
+                              ))}
+                            </div>
+                            <p className="text-xs text-muted-foreground">Removing a student from this roster retains read access for 28 days.</p>
+                            <Button type="button" disabled={updateRoster.isPending || eligibleStudents.isLoading} onClick={() => updateRoster.mutate()}>
+                              {updateRoster.isPending ? "Saving roster…" : "Save roster"}
+                            </Button>
+                          </fieldset>
+                        )}
+                        {isSchoolStaff && (
+                          <fieldset className="space-y-3 rounded-lg border p-4">
+                            <legend className="px-1 text-sm font-semibold">Assigned classes</legend>
+                            {schoolClasses.isLoading && <p className="text-sm text-muted-foreground">Loading classes…</p>}
+                            {schoolClasses.error && <p role="alert" className="text-sm text-destructive">{schoolClasses.error.message}</p>}
+                            {!schoolClasses.isLoading && !schoolClasses.error && !schoolClasses.data?.length && (
+                              <p className="text-sm text-muted-foreground">Create a school class before assigning courses by class.</p>
+                            )}
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              {schoolClasses.data?.map((schoolClass) => {
+                                const isSelected = courseClassIds.includes(schoolClass.id);
+                                return (
+                                  <label key={schoolClass.id} className="flex items-center gap-2 rounded-md border p-3 text-sm">
+                                    <input
+                                      type="checkbox"
+                                      checked={isSelected}
+                                      disabled={schoolClass.status !== "active" && !isSelected}
+                                      onChange={() => toggleCourseClass(schoolClass.id)}
+                                    />
+                                    {schoolClass.name} · {schoolClass.academic_year}
+                                    {schoolClass.status === "archived" ? " (archived)" : ""}
+                                  </label>
+                                );
+                              })}
+                            </div>
+                            <p className="text-xs text-muted-foreground">Class membership grants access dynamically. Removing a class, archiving it, or removing a student from it starts a 28-day read grace period.</p>
+                            <Button type="button" disabled={updateClassTargets.isPending || schoolClasses.isLoading} onClick={() => updateClassTargets.mutate()}>
+                              {updateClassTargets.isPending ? "Saving class assignments…" : "Save class assignments"}
+                            </Button>
+                          </fieldset>
+                        )}
+                        {isSchoolStaff && (
+                          <section className="space-y-3 rounded-lg border p-4">
+                            <h3 className="font-semibold">Student progress</h3>
+                            {courseProgress.isLoading && <p className="text-sm text-muted-foreground">Loading student progress…</p>}
+                            {courseProgress.error && <p role="alert" className="text-sm text-destructive">{courseProgress.error.message}</p>}
+                            {!courseProgress.isLoading && !courseProgress.error && !courseProgress.data?.students.length && (
+                              <p className="text-sm text-muted-foreground">No currently assigned students have progress to report.</p>
+                            )}
+                            <div className="space-y-3">
+                              {courseProgress.data?.students.map((student) => (
+                                <details key={student.studentId} className="rounded-md border p-3">
+                                  <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2">
+                                    <span className="font-medium">{student.fullName}</span>
+                                    <span className="text-sm text-muted-foreground">
+                                      {student.completedLessons}/{student.totalLessons} lessons · {student.progressPercent}%
+                                    </span>
+                                  </summary>
+                                  <div className="mt-3 space-y-2">
+                                    {student.lessons.map((lesson) => (
+                                      <div key={lesson.moduleId} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                                        <span className="flex items-center gap-2">
+                                          {lesson.completedAt
+                                            ? <CheckCircle2 className="h-4 w-4 text-green-600" />
+                                            : <span className="h-4 w-4 rounded-full border" />}
+                                          {lesson.title}
+                                        </span>
+                                        <span className="text-muted-foreground">
+                                          {lesson.latestScore !== null && lesson.latestTotal !== null
+                                            ? `Quiz ${lesson.latestScore}/${lesson.latestTotal}${lesson.latestPassed ? " · passed" : ""} · ${lesson.quizAttemptCount} attempt${lesson.quizAttemptCount === 1 ? "" : "s"}`
+                                            : lesson.completedAt ? "Completed" : "Not started"}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                </details>
+                              ))}
+                            </div>
+                          </section>
+                        )}
+                        <nav aria-label="Course lessons" className="space-y-3">
+                          {courseDetail.data.modules.filter((module) => !module.parent_module_id).map((module) => (
+                            <div key={module.id} className="space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <h3 className="font-semibold">{module.sort_order}. {module.title}</h3>
+                                {isSchoolStaff && (
+                                  <div className="flex gap-2">
+                                    <Button type="button" variant="ghost" size="sm" onClick={() => editSavedModule(module)}>
+                                      <Pencil className="mr-1 h-4 w-4" />Edit
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      disabled={deletePrivateModule.isPending}
+                                      onClick={() => {
+                                        const hasLessons = courseDetail.data!.modules.some((item) => item.parent_module_id === module.id);
+                                        const warning = hasLessons ? " Its lessons will also be deleted." : "";
+                                        if (window.confirm(`Delete "${module.title}"?${warning} This cannot be undone.`)) {
+                                          deletePrivateModule.mutate(module.id);
+                                        }
+                                      }}
+                                    >
+                                      <Trash2 className="mr-1 h-4 w-4" />Delete
+                                    </Button>
+                                  </div>
+                                )}
+                              </div>
+                              {courseDetail.data!.modules.filter((lesson) => lesson.parent_module_id === module.id).map((lesson) => (
+                                <div key={lesson.id} className="flex items-center gap-2">
+                                  <Button type="button" variant={activeLesson?.id === lesson.id ? "secondary" : "ghost"} className="flex-1 justify-start text-left" onClick={() => setSelectedLessonId(lesson.id)}>
+                                    {lesson.sort_order}. {lesson.title}
+                                  </Button>
+                                  {isSchoolStaff && (
+                                    <>
+                                      <Button type="button" variant="ghost" size="icon" aria-label={`Edit ${lesson.title}`} onClick={() => editSavedModule(lesson)}>
+                                        <Pencil className="h-4 w-4" />
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon"
+                                        aria-label={`Delete ${lesson.title}`}
+                                        disabled={deletePrivateModule.isPending}
+                                        onClick={() => {
+                                          const isLastLesson = courseDetail.data!.modules.filter((item) => item.parent_module_id === lesson.parent_module_id).length === 1;
+                                          const warning = isLastLesson ? " This is its module's final lesson, so the empty parent module will also be deleted." : "";
+                                          if (window.confirm(`Delete lesson "${lesson.title}"?${warning} This cannot be undone.`)) {
+                                            deletePrivateModule.mutate(lesson.id);
+                                          }
+                                        }}
+                                      >
+                                        <Trash2 className="h-4 w-4" />
+                                      </Button>
+                                    </>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          ))}
+                        </nav>
+                        {moduleEditDraft && isSchoolStaff && (
+                          <section className="space-y-3 rounded-lg border p-4">
+                            <h3 className="font-semibold">{moduleEditDraft.isLesson ? "Edit lesson" : "Edit module"}</h3>
+                            <label className="grid gap-2 text-sm font-medium">Title
+                              <Input value={moduleEditDraft.title} maxLength={200} onChange={(event) => setModuleEditDraft({ ...moduleEditDraft, title: event.currentTarget.value })} />
+                            </label>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              <label className="grid gap-2 text-sm font-medium">Order
+                                <Input type="number" min={1} max={1000} value={moduleEditDraft.sortOrder} onChange={(event) => setModuleEditDraft({ ...moduleEditDraft, sortOrder: event.currentTarget.value })} />
+                              </label>
+                              <label className="grid gap-2 text-sm font-medium">Duration (minutes)
+                                <Input type="number" min={1} max={1000} value={moduleEditDraft.durationMinutes} onChange={(event) => setModuleEditDraft({ ...moduleEditDraft, durationMinutes: event.currentTarget.value })} />
+                              </label>
+                            </div>
+                            {moduleEditDraft.isLesson && (
+                              <>
+                                <Textarea
+                                  value={moduleEditDraft.content}
+                                  maxLength={30_000}
+                                  aria-label="Lesson explanation"
+                                  placeholder="Write the lesson explanation. Markdown formatting is supported."
+                                  onChange={(event) => setModuleEditDraft({ ...moduleEditDraft, content: event.currentTarget.value })}
+                                />
+                                <LessonContentBlockEditor
+                                  value={moduleEditDraft.contentBlocks}
+                                  onChange={(contentBlocks) => setModuleEditDraft({ ...moduleEditDraft, contentBlocks })}
+                                />
+                                <label className="grid gap-2 text-sm font-medium">YouTube video links (one per line)
+                                  <Textarea
+                                    value={moduleEditDraft.videoUrls}
+                                    onChange={(event) => setModuleEditDraft({ ...moduleEditDraft, videoUrls: event.currentTarget.value })}
+                                  />
+                                </label>
+                              </>
+                            )}
+                            <div className="flex gap-2">
+                              <Button type="button" disabled={updatePrivateModule.isPending} onClick={() => updatePrivateModule.mutate()}>
+                                {updatePrivateModule.isPending ? "Saving…" : "Save module"}
+                              </Button>
+                              <Button type="button" variant="outline" onClick={() => setModuleEditDraft(null)}>Cancel</Button>
+                            </div>
+                          </section>
+                        )}
+                        {activeLesson && (
+                          <article className="lesson-content-area space-y-4 border-t pt-5">
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                              <div>
+                                {activeModule && <p className="text-sm text-muted-foreground">{activeModule.title}</p>}
+                                <h2 className="text-xl font-bold">{activeLesson.title}</h2>
+                              </div>
+                              <Button type="button" variant="outline" className="no-print gap-2" onClick={printLessonAsPdf}>
+                                <Download className="h-4 w-4" />Print / save as PDF
+                              </Button>
+                            </div>
+                            <QuizMarkdownContent source={activeLesson.content} enableImageLightbox />
+                            <LessonContentBlocks blocks={activeLesson.content_blocks} />
+                            {!!activeLesson.video_urls?.length && (
+                              <div className="no-print space-y-3">
+                                {activeLesson.video_urls.map((video) => (
+                                  <p key={video} className="break-all text-sm text-muted-foreground">Video: {video}</p>
+                                ))}
+                              </div>
+                            )}
+                            <LessonContentPrintSheet
+                              title={activeLesson.title}
+                              content={activeLesson.content}
+                              blocks={activeLesson.content_blocks}
+                              videos={activeLesson.video_urls ?? []}
+                            />
+                            {isSchoolStaff ? (
+                              <section className="no-print space-y-4 rounded-lg border p-4">
+                                <div>
+                                  <h3 className="font-semibold">Lesson quiz</h3>
+                                  <p className="text-sm text-muted-foreground">
+                                    A passing attempt completes the lesson. Saving changes creates a new quiz revision.
+                                  </p>
+                                </div>
+                                {activeQuiz?.status === "archived" && (
+                                  <p className="text-sm text-amber-700 dark:text-amber-400">This quiz is archived. Saving it again will publish a new revision.</p>
+                                )}
+                                <label className="grid gap-2 text-sm font-medium">Quiz title
+                                  <Input value={quizEditor.title} maxLength={200} onChange={(event) => setQuizEditor((editor) => ({ ...editor, title: event.currentTarget.value }))} />
+                                </label>
+                                <label className="grid max-w-xs gap-2 text-sm font-medium">Passing score (%)
+                                  <Input type="number" min={1} max={100} value={quizEditor.passScore} onChange={(event) => setQuizEditor((editor) => ({ ...editor, passScore: event.currentTarget.value }))} />
+                                </label>
+                                {quizEditor.questions.map((question, questionIndex) => (
+                                  <fieldset key={question.id} className="space-y-3 rounded-md bg-muted/30 p-3">
+                                    <div className="flex items-center justify-between gap-2">
+                                      <legend className="text-sm font-semibold">Question {questionIndex + 1}</legend>
+                                      {quizEditor.questions.length > 1 && (
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="sm"
+                                          onClick={() => setQuizEditor((editor) => ({
+                                            ...editor,
+                                            questions: editor.questions.filter((item) => item.id !== question.id),
+                                          }))}
+                                        >
+                                          <Trash2 className="mr-1 h-4 w-4" />Remove
+                                        </Button>
+                                      )}
+                                    </div>
+                                    <Textarea
+                                      value={question.question}
+                                      maxLength={10_000}
+                                      placeholder="Write the question"
+                                      aria-label={`Question ${questionIndex + 1}`}
+                                      onChange={(event) => updateQuizQuestion(question.id, { question: event.currentTarget.value })}
+                                    />
+                                    <div className="grid gap-3 sm:grid-cols-2">
+                                      {question.options.map((option, optionIndex) => (
+                                        <label key={optionIndex} className="grid gap-2 text-sm">
+                                          <span className="flex items-center gap-2">
+                                            <input
+                                              type="radio"
+                                              name={`correct-answer-${question.id}`}
+                                              checked={question.correctAnswer === optionIndex + 1}
+                                              onChange={() => updateQuizQuestion(question.id, { correctAnswer: optionIndex + 1 as 1 | 2 | 3 | 4 })}
+                                            />
+                                            Option {optionIndex + 1} {question.correctAnswer === optionIndex + 1 ? "(correct)" : ""}
+                                          </span>
+                                          <Input
+                                            value={option}
+                                            maxLength={2000}
+                                            aria-label={`Question ${questionIndex + 1}, option ${optionIndex + 1}`}
+                                            onChange={(event) => updateQuizOption(question.id, optionIndex, event.currentTarget.value)}
+                                          />
+                                        </label>
+                                      ))}
+                                    </div>
+                                    <label className="grid gap-2 text-sm">Explanation (optional)
+                                      <Textarea
+                                        value={question.explanation ?? ""}
+                                        maxLength={10_000}
+                                        onChange={(event) => updateQuizQuestion(question.id, { explanation: event.currentTarget.value })}
+                                      />
+                                    </label>
+                                  </fieldset>
+                                ))}
+                                <div className="flex flex-wrap gap-2">
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    onClick={() => setQuizEditor((editor) => ({ ...editor, questions: [...editor.questions, createQuizQuestion()] }))}
+                                    disabled={quizEditor.questions.length >= 50}
+                                  >
+                                    <Plus className="mr-2 h-4 w-4" />Add question
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    disabled={savePrivateQuiz.isPending}
+                                    onClick={() => savePrivateQuiz.mutate()}
+                                  >
+                                    {savePrivateQuiz.isPending ? "Saving quiz…" : "Save quiz"}
+                                  </Button>
+                                  {activeQuiz?.status === "published" && (
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      disabled={archivePrivateQuiz.isPending}
+                                      onClick={() => {
+                                        if (window.confirm("Archive this quiz? Learners can then complete this lesson without a quiz.")) {
+                                          archivePrivateQuiz.mutate();
+                                        }
+                                      }}
+                                    >
+                                      {archivePrivateQuiz.isPending ? "Archiving…" : "Archive quiz"}
+                                    </Button>
+                                  )}
+                                </div>
+                              </section>
+                            ) : activeQuiz ? (
+                              <section className="no-print space-y-4 rounded-lg border p-4">
+                                <div>
+                                  <h3 className="font-semibold">{activeQuiz.title}</h3>
+                                  <p className="text-sm text-muted-foreground">Pass mark: {activeQuiz.pass_score}%</p>
+                                  {activeLessonProgress?.latestScore !== null && activeLessonProgress?.latestScore !== undefined && (
+                                    <p className="mt-1 text-sm text-muted-foreground">
+                                      Latest attempt: {activeLessonProgress.latestScore}/{activeLessonProgress.latestTotal} · {activeLessonProgress.quizAttemptCount} attempt{activeLessonProgress.quizAttemptCount === 1 ? "" : "s"}
+                                    </p>
+                                  )}
+                                </div>
+                                {!courseDetail.data?.canInteract && (
+                                  <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
+                                    This is read-only grace access. Your school must renew or restore your assignment before you can submit quizzes.
+                                  </p>
+                                )}
+                                {activeQuiz.questions.map((question, questionIndex) => {
+                                  const review = quizResult?.review.find((item) => item.id === question.id);
+                                  return (
+                                    <fieldset key={question.id} className="space-y-2 rounded-md bg-muted/30 p-3">
+                                      <legend className="font-medium">{questionIndex + 1}. {question.question}</legend>
+                                      {question.options.map((option, optionIndex) => (
+                                        <label key={optionIndex} className="flex items-center gap-2 rounded-md p-2 text-sm">
+                                          <input
+                                            type="radio"
+                                            name={`school-quiz-answer-${question.id}`}
+                                            value={optionIndex + 1}
+                                            checked={quizAnswers[question.id] === optionIndex + 1}
+                                            disabled={!courseDetail.data?.canInteract || !!quizResult}
+                                            onChange={() => setQuizAnswers((answers) => ({ ...answers, [question.id]: optionIndex + 1 }))}
+                                          />
+                                          <span>{option}</span>
+                                          {review?.correct_answer === optionIndex + 1 && <span className="font-medium text-green-700 dark:text-green-400">Correct answer</span>}
+                                          {review?.selected_answer === optionIndex + 1 && review.correct_answer !== optionIndex + 1 && <span className="font-medium text-destructive">Your answer</span>}
+                                        </label>
+                                      ))}
+                                      {review?.explanation && <p className="text-sm text-muted-foreground">{review.explanation}</p>}
+                                    </fieldset>
+                                  );
+                                })}
+                                {quizResult && (
+                                  <p role="status" className={`font-semibold ${quizResult.passed ? "text-green-700 dark:text-green-400" : "text-destructive"}`}>
+                                    {quizResult.passed ? "Passed" : "Not passed"} · {quizResult.score}/{quizResult.totalQuestions} · required {quizResult.passScore}%
+                                  </p>
+                                )}
+                                {!activeLessonProgress?.completedAt && !quizResult?.passed && (
+                                  <Button
+                                    type="button"
+                                    disabled={!courseDetail.data?.canInteract || submitPrivateQuiz.isPending || Object.keys(quizAnswers).length !== activeQuiz.questions.length}
+                                    onClick={() => submitPrivateQuiz.mutate()}
+                                  >
+                                    {submitPrivateQuiz.isPending ? "Checking answers…" : "Submit answers"}
+                                  </Button>
+                                )}
+                                {quizResult && (
+                                  <Button type="button" variant="outline" onClick={() => {
+                                    setQuizAnswers({});
+                                    setQuizResult(null);
+                                  }}>
+                                    Try again
+                                  </Button>
+                                )}
+                                {activeLessonProgress?.completedAt && (
+                                  <p className="flex items-center gap-2 text-sm font-medium text-green-700 dark:text-green-400">
+                                    <CheckCircle2 className="h-4 w-4" />Lesson completed
+                                  </p>
+                                )}
+                              </section>
+                            ) : (
+                              <section className="no-print space-y-3 rounded-lg border p-4">
+                                <h3 className="font-semibold">Complete this lesson</h3>
+                                {activeLessonProgress?.completedAt ? (
+                                  <p className="flex items-center gap-2 text-sm font-medium text-green-700 dark:text-green-400">
+                                    <CheckCircle2 className="h-4 w-4" />Lesson completed
+                                  </p>
+                                ) : (
+                                  <>
+                                    {!courseDetail.data?.canInteract && (
+                                      <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
+                                        This is read-only grace access. Your school must renew or restore your assignment before progress can be saved.
+                                      </p>
+                                    )}
+                                    <Button
+                                      type="button"
+                                      disabled={!courseDetail.data?.canInteract || completePrivateLesson.isPending}
+                                      onClick={() => completePrivateLesson.mutate()}
+                                    >
+                                      {completePrivateLesson.isPending ? "Saving progress…" : "Mark lesson complete"}
+                                    </Button>
+                                  </>
+                                )}
+                              </section>
+                            )}
+                          </article>
+                        )}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              </div>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}

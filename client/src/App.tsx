@@ -21,6 +21,7 @@ import Events from "@/pages/events";
 import Messages from "@/pages/messages";
 import PartnershipInterestPage from "@/pages/partnership-interest";
 import SchoolsPage from "@/pages/schools";
+import SchoolLearningPage from "@/pages/school-learning";
 
 const LoginRoute = (props: any) => <Login {...props} />;
 const RegisterRoute = (props: any) => <Register {...props} />;
@@ -34,6 +35,7 @@ function Router() {
       <Route path="/register" component={RegisterRoute} />
       <Route path="/partners" component={PartnershipInterestPage} />
       <Route path="/schools" component={SchoolsPage} />
+      <Route path="/school-learning" component={SchoolLearningPage} />
       <Route path="/forgot-password" component={ForgotPassword} />
       <Route path="/reset-password" component={ResetPassword} />
       <Route path="/dashboard" component={Dashboard} />

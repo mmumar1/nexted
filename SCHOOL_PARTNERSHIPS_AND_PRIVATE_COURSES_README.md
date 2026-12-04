@@ -1,158 +1,278 @@
 # Learnpedia School Partnerships and Private Courses
 
-**Status:** School identity, affiliations, and consent-gated platform performance reporting are implemented in code. They have not yet been validated against a staging Supabase project; the school migrations have not been applied to any database. Remaining Tier 2 features, Tier 3, and partnership billing are planned.
+**Status:** School applications, workspaces, affiliations, invitations/join codes, consent-gated reporting, paid seats, checkout, and coupons are implemented in code. The user reports that the school billing and prior school-learning migrations have been applied. Public-course reveal/flashcard blocks, print-to-PDF, and module edit/delete are implemented in code. School Pro private courses support class and individual assignment, roster management with grace access, course/module editing, module-tree deletion, archive/restore, authorized lesson viewing/printing, learner progress, and server-graded quizzes. Basic and Pro schools can publish assigned notes, PDF materials, and assignments through the school learning area; PDF storage is private with server-authorized short-lived download links. School classes support multiple classes per student, academic-year grouping, roster management, archive/restore, and class-targeted resources in code. Apply [`20261203250000_school_pro_course_progress_and_quizzes.sql`](./supabase/migrations/20261203250000_school_pro_course_progress_and_quizzes.sql) before deploying the new progress and quiz flows. Bank-transfer review, refunds, automated expiry reminders, and organization workspaces/billing are not implemented.
 
-**Scope:** School partnership tiers, school affiliation, community post audiences, student performance reporting, and school-exclusive courses.
+**Purpose:** Record the current implementation, agreed commercial rules, access boundaries, and a build sequence for school partnerships. This is a product and engineering plan, not a claim that every described capability is live.
 
-This README consolidates decisions from product discussions and distinguishes the current foundation from planned capabilities.
+## Current implementation
 
-## Implementation status
+### Schools
 
-The current implementation provides:
+Implemented in code:
 
-- Admin approval of school partnership applications into active Tier 2 school workspaces. The applicant contact must already have a Learnpedia account; approval grants a school-scoped administrator role without changing the personal account role.
-- Multiple simultaneous school affiliations for one personal account.
-- School-scoped student join codes and email-bound invitation links for school administrators, teachers, and students. Codes and invitations expire; issuing a new code replaces the previous active code.
-- Leaving or removing an affiliation without deleting the personal account or learning history.
-- Server-side membership/role checks for the school workspace APIs, with direct client database access to school tables revoked.
-- Per-school student self-consent for sharing past and future Learnpedia quiz scores, completed CBT scores, and project titles/statuses with school administrators. Project links and descriptions are excluded.
-- Consent-filtered school performance reports, paged at 50 results per assessment category with an explicit load-more action. Withdrawal stops future access; leaving or removal revokes consent automatically. Information already viewed by school staff cannot be retracted.
+- ✅ School partnership applications and administrator approval into a school workspace.
+- ✅ School-scoped roles (`school_admin`, `teacher`, `student`) without changing a person's personal Learnpedia account role.
+- ✅ Multiple school affiliations for one personal account.
+- ✅ School join codes and email-bound invitation links.
+- ✅ Leaving/removing a school membership without deleting the personal account or learning history.
+- ✅ Server-side membership and role checks for school APIs; direct browser access to school tables is revoked.
+- ✅ Student self-consent for sharing Learnpedia quiz scores, completed CBT scores, and project titles/statuses with a school.
+- ✅ Consent-filtered school reports, paged at 50 results per assessment category.
+- ✅ Basic/Pro term entitlement model: ₦50,000 Basic / ₦120,000 Pro, included student and teacher seat limits, and 50-student add-on capacity blocks.
+- ✅ Super-admin-only manual entitlement grant endpoint, with term dates and a required reason. This is an administrative grant, not proof or processing of payment.
+- ✅ Separate student/teacher seat assignments: school affiliation does not consume paid capacity, while assigning a paid seat requires an active school entitlement and respects its limits.
+- ✅ Seat assignment and revocation APIs for school admins; seats are revoked automatically when a member leaves or is removed.
+- ✅ Current school member listing and performance reports require a current school entitlement.
+- ✅ School-admin endpoint to read the current entitlement and active student/teacher counts.
+- ✅ Separate school billing UI, server-calculated invoice quotes, Paystack checkout, school-specific coupons, and school-only entitlement fulfillment are implemented in code.
+- ✅ Public-course lessons support typed tap-to-reveal explanations and flashcards, authored in Admin CMS or the compatible Word importer.
+- ✅ Public-course lessons have a print-ready export that includes notes, reveal answers, card fronts/backs, and video links.
+- ✅ School Pro staff can create private module/lesson courses, assign active student seats, and use the shared interactive lesson viewer and print export.
+- ✅ School course APIs check school status, Pro entitlement, staff role/seat, student membership/seat, and course roster; membership or seat removal starts the 28-day read grace period.
+- ✅ Basic/Pro school staff can publish text notes, PDF materials, and assignments to selected students with active memberships and seats. Private PDFs are downloaded through server-authorized short-lived signed URLs.
+- ✅ School resource publishing requires an active school entitlement; the same resource tools are available to both Basic and Pro plans.
+- ✅ School-scoped classes are grouped by academic year, and a student may be enrolled in multiple classes. Class rosters require active school memberships and student seats; ending either access grant removes the student from those rosters.
+- ✅ Staff may target school resources to individual students, one or more active classes, or both. Student access is checked against current class membership, class status, school membership, school entitlement, and student seat at read/download time.
+- ✅ School Pro courses may be assigned to individual students, active classes, or both. Class-derived grants update with roster changes and retain the established 28-day read grace period when a student leaves a class, the class is archived, or the class target is removed.
+- ✅ School Pro learners can complete lessons and submit unlimited quiz attempts. The server grades answers against private quiz data, returns correct answers only after submission, and requires a passing attempt to complete a lesson with a published quiz. Staff can author/archive quizzes and review student progress.
 
-The school application approval flow does not yet include a formal school-document verification process. Invitations create links for manual sharing and do not send email. Verified roster enrollment, school posts, external exam imports, paid partnership lifecycle, and Tier 3 private courses are future phases. The code is on `main`, but the school migrations still need to be applied and tested in staging before production use. A follow-up migration corrects the school-approval RPC's invalid role-enum comparison; apply it to databases that already ran the original school migration. The implemented consent flow follows the selected student self-consent rule; guardian authorization is not implemented.
+Not implemented or not validated:
 
-## Product model
+- School identity verification.
+- Confirming both school migrations are present in the intended Supabase database and verifying checkout/webhooks there.
+- School bank-transfer submission/review, initiating refunds and supporting the 14-day guarantee, and automated expiry reminders.
+- Confirm the new School Pro progress/quiz migration is applied to the intended Supabase database before deploying those endpoints.
+- Automated invitation email, verified roster enrollment, external-result imports, school posts, and full audit history.
 
-Learnpedia has two related but separate offerings:
+The school approval RPC creates an active workspace, not a paid entitlement. Only a current entitlement unlocks paid school operations. A Learnpedia super administrator can still grant an operational entitlement manually; do not treat approval, workspace status, or a manual grant as a payment record.
 
-1. **Learner subscriptions** give an individual access to eligible public Learnpedia courses under the learner's subscription plan.
-2. **School partnerships** give a school a workspace and school-specific capabilities according to its partnership tier.
+### Organizations
 
-A school partnership does not buy or transfer ownership of student accounts, and it does not automatically pay for students' learner subscriptions. A student's account and learning history belong to the student and can be associated with more than one school.
+The repository supports organization partnership-interest intake, stores submissions, and exposes administrator access to submitted interests. The organization interest form and schema are separate from school applications.
 
-## Partnership tiers
+There are no organization workspaces, organization memberships, organization billing, organization coupons, or organization student entitlements. Keep organizations as partnership leads until a separate organization product and authorization model is approved. Do not treat an organization application as an active partnership.
 
-These are the target product capabilities; they should not be read as a claim that every capability is currently available.
+### Learner payments and courses
 
-| Tier | School capabilities | Student experience |
-|---|---|---|
-| **Tier 1 — Standard Learnpedia access** | No dedicated school profile, school workspace, school performance dashboard, or school-partner posting features. This is not a paid school partnership. | Individuals can use Learnpedia's normal learner experience and public community features. Access to subscription-gated public courses requires the student's own eligible learner subscription. |
-| **Tier 2 — Learning Partner** | Verified school profile and workspace; authorized school representatives can publish as the school; view performance for students associated with that school; process scores from Learnpedia tests and assignments; import external exam results separately. | Students retain personal accounts. School affiliation does not grant a learner subscription or access to subscription-gated public courses. |
-| **Tier 3 — Learning Partner + School Courses** | Everything in Tier 2, plus creation and management of courses exclusive to that school and its authorized students. | A student may see and access a Tier 3 course only when the owning school has added that student to the course's authorized roster. A subscription, affiliation with another school, or public-catalog enrollment does not grant access. |
+- ✅ The existing learner plans are ₦1,000 monthly and ₦5,000 yearly in [`shared/payment-plans.ts`](./shared/payment-plans.ts). Keep these prices unchanged.
+- ✅ A learner plan unlocks eligible public LearnPedia courses. Do not introduce per-course learner checkout.
+- ✅ Existing one-time subscription/coupon records are supported separately from monthly/yearly plans.
+- ✅ The Paystack integration, signed webhook handling, payment verification, manual-transfer review, and learner entitlement activation are implemented in the existing payment flow.
+- ✅ Current learner payment fulfillment updates the learner's profile and public-course access. It does not create school entitlements.
+- ✅ The current coupon migration supports 100%-off learner subscription coupons; its redemption function activates a learner subscription. It is not a school coupon system.
+- ✅ The free first-module rule exists for subscription-gated public courses.
 
-Partnership pricing is intended to be a **flat annual fee**, not a per-student or per-seat charge. Exact amounts and whether Tier 2 and Tier 3 have different flat annual prices are not yet decided. A Tier 1 learner account is separate from school partnership pricing.
+## Agreed product and pricing rules
 
-## School affiliation and personal accounts
+### Learners
 
-- Each learner has one personal Learnpedia account and may be affiliated with multiple schools at the same time.
-- Currently implemented affiliation methods are an invitation link or school code. Verified-roster enrollment is still planned.
-- The product must verify that the person adding a learner is authorized to act for the school.
-- A learner can leave a school or change affiliations without losing their Learnpedia account, subscriptions, course history, progress, quiz attempts, or other personal learning records.
-- Affiliation is not itself course enrollment or authorization for every school resource. In particular, Tier 3 course access requires a separate school-managed course roster grant.
-- School access to a learner's performance is limited to that school's active student members who have explicitly consented. The initial flow uses student self-consent; guardian authorization and age-appropriate privacy policy still need review before broad release.
+- Keep the existing ₦1,000/month and ₦5,000/year plans unchanged.
+- The learner purchase is a subscription/all-access plan, not a per-course purchase.
+- An individual learner's subscription grants eligible public-catalog access only.
+- An individual learner subscription neither pays a school's partnership fee nor grants access to another school's private courses.
+- Keep existing one-time subscription/coupon behavior compatible; do not make a breaking change to existing learner entitlements as part of school billing.
 
-## Community feed and post audiences
+### School plans
 
-The intended community experience is a scrollable feed containing posts from individuals and schools. The author chooses the audience when creating a post:
+| Plan | Base term price | Included active students | Included teachers | Planned capabilities |
+|---|---:|---:|---:|---|
+| **School Basic** | ₦50,000 per term | 200 | 2 | School dashboard, student performance reporting, school notes/PDFs and assignments |
+| **School Pro** | ₦120,000 per term | 500 | 10 | Basic capabilities plus full school-course authoring, modules, videos, notes, quizzes, class assignment, branding, and onboarding |
 
-- **Public:** available to the public community.
-- **A school:** available to a school the author belongs to or is authorized to represent.
-- **A group:** available to a group the author belongs to or is authorized to post in.
+These are school charges, separate from individual learner subscriptions. A student's individual subscription does not reduce the school's bill.
 
-Individuals post as themselves. Only an authorized school representative posts as the school's official profile. A user must not be able to select a school or group merely by knowing its name or identifier; membership and posting permission must be checked on the server for reads and writes.
+#### Student add-on blocks
 
-School performance reports and private course content are not feed posts. Keep them in their own permission-checked areas. Define reporting, moderation, blocking, and age-appropriate safeguards before enabling user-generated posts broadly, especially for school audiences that include minors.
+- The included student allowance is part of the school plan.
+- Above that allowance, schools buy additional capacity in blocks of 50 active students for ₦5,000 per block per term.
+- The first block covers up to 50 additional students; each further block adds another 50.
+- The server calculates the price and quantity from the selected plan and requested capacity. Do not accept a client-supplied payment amount.
+- A student may affiliate with a school without consuming paid capacity. Do not assign a school-learning seat beyond the active entitlement capacity; adding capacity requires verified payment or an authorized Learnpedia-admin grant.
+- No teacher overage price has been agreed. Enforce the included teacher limit until a price and add-on policy are approved.
 
-## School-exclusive courses
+### Renewal, refund, and expiry
 
-Tier 3 courses are a separate product from public Learnpedia courses:
+- Renewal is manual for now; do not enable automatic recurring billing.
+- A paid school term lasts 90 days from payment. A renewal paid before the current term ends starts when the existing term ends; otherwise it starts at payment time.
+- Show administrators upcoming expiry and renewal instructions. Automated reminders are not implemented yet.
+- Provide schools a 14-calendar-day money-back guarantee from term activation. Record the request and refund outcome. Process refunds through the payment provider where available and ensure a refund revokes or adjusts the corresponding school entitlement.
+- The base subscription and unused add-on blocks are eligible for a full refund within the guarantee period. If an add-on has already been used, support must review it under the published refund policy.
+- A school that does not renew loses paid access at term end, subject to the 28-day private-course access grace period below.
+- Do not suspend a school merely because an individual student's learner subscription ends.
 
-- A school-created course belongs to exactly one owning school and is not part of the public course catalog.
-- Put school courses in a distinct **School courses** area. The learning home may show a small number of the learner's available school courses with a **See all** link; showing a few cards is optional presentation, not a change to access rules.
-- Do not reveal private course content or another school's private course listings to users who are not authorized for them.
-- The owning school explicitly adds eligible students to each course's authorized roster. School affiliation is a prerequisite for eligibility, not an automatic grant to every course.
-- A learner's public-course subscription never unlocks a Tier 3 course from a different school. The learner needs a grant from that course's owning school.
-- Course APIs, search results, lesson content, media URLs, and enrollment endpoints must all enforce the same school/course authorization. Hiding a card in the UI is not access control.
-- Define what happens when the school removes a learner from a course or the learner leaves the school. The recommended default is to revoke future access while retaining the learner's personal historical progress, subject to the school's legitimate reporting and retention needs.
+### School and learner access rules
 
-## Results and performance
+School access has distinct layers. A school code or invitation establishes an affiliation; it does not prove a paid entitlement or automatically grant a paid seat or course. School affiliation should remain available for community participation regardless of whether the school has subscribed.
 
-Tier 2 school reporting should distinguish two sources of assessment data:
+| Requester/resource | Required access |
+|---|---|
+| School admin/teacher workspace | Active school membership with the required school role; paid/active school entitlement for plan-gated operations |
+| School student dashboard and school-provided learning resources | Active student membership, active school term, an assigned student seat, and the relevant resource authorization |
+| Basic notes, PDFs, and assignments | Active student membership, active school term, an assigned student seat, and the relevant school/class assignment |
+| Pro private school course | Active school term, active membership, an assigned student seat, and an explicit roster grant for that course |
+| Public Learnpedia course beyond its free module | The learner's own active public-course subscription; school membership alone does not unlock it |
+| Another school's private course | No access unless that course's owning school explicitly grants it |
 
-1. **Learnpedia results:** scores and progress produced by tests and assignments on the platform. These can be reported from platform records for the school's authorized students.
-2. **External exam results:** scores from exams taken or graded outside Learnpedia. These are uploaded separately, initially through a structured spreadsheet/CSV workflow with preview, validation, and an error report before saving.
+The school plan pays for school tools and school-owned learning resources. It does not set `profiles.has_active_subscription` for students and does not create a learner subscription. Do not fulfill a school purchase by enrolling the school administrator into public courses or marking that administrator's personal profile as subscribed.
 
-Do not silently merge external exam scores with platform-generated results. Each result should identify its source, assessment, date/term, score scale, and uploader. Define who may upload, correct, review, export, and retain results. Before release, decide how to handle duplicate imports, corrected results, missing students, and historical school access after a learner leaves.
+If Learnpedia later sells a school-sponsored bundle of public courses, implement that as a distinct school/student entitlement with an explicit course scope and roster. Do not infer this entitlement from school membership or reuse the learner's personal subscription flag.
 
-## Subscription and access rules
+### Private-course access and archiving
 
-- A student's annual learner subscription is for eligible public Learnpedia courses; it is independent of school affiliation and partnership fees.
-- A school partnership fee pays for the school's partner capabilities, not individual learner subscriptions, unless a future school-sponsored learner-license option is explicitly introduced.
-- Public course enrollment, public course subscription access, school affiliation, and a Tier 3 private-course roster grant are distinct concepts. Do not treat one as a substitute for another.
-- A Tier 3 course remains exclusive to its owning school even when a learner has a platform subscription or belongs to another partner school.
+- A school-created course belongs to exactly one owning school and remains outside the public catalog.
+- Pro school staff explicitly assign courses to eligible classes/students. School affiliation is necessary but does not itself grant course access.
+- On student removal, school departure, or school-term expiry, begin a 28-calendar-day grace period for the affected private-course grants.
+- During the grace period, the student may read course content and retain progress access. After the grace period, deny further student access but preserve progress records according to the retention policy.
+- Removing one student must not unpublish or archive a course still available to other authorized students.
+- If an entire school term expires, the school's private courses enter an archived/unavailable-to-students state after the 28-day grace period. Retain the course and its historical data for the school; renewal may reactivate it.
+- Define and test what happens if a school admin explicitly archives a course before its term ends.
 
-## Recommended implementation sequence
+### School coupons
 
-The foundation and the first reporting feature are implemented in code. The following work remains, in priority order.
+Schools need their own coupon redemption at school checkout. Coupon redemption must be separate from learner subscription coupon redemption.
 
-### 1. Validate the existing foundation in staging — before production use
+- For the first version, Learnpedia administrators issue school coupons; a school admin can apply a code during checkout.
+- School coupons currently apply to the base Basic or Pro plan; student add-on blocks remain full price.
+- School coupon options are 60% or 100% off the base plan. A 100%-off plan invoice activates immediately without Paystack; add-on blocks, if selected, must still be paid.
+- A coupon can be reused on separate invoices until its expiry or optional usage cap. Pending Paystack checkouts reserve a use; failed or verified-abandoned checkouts release it.
+- A coupon may reduce the server-calculated invoice. The server validates it and computes the final price; the browser never supplies the amount or marks a payment successful.
+- Coupon use is reserved against an invoice and becomes redeemed only after payment succeeds or an all-covered invoice activates. After one hour, the school admin can refresh the checkout; the server verifies its state with Paystack before releasing a failed/abandoned reservation.
+- Reuse the payment provider and verified payment processing, not the learner coupon's subscription-activation function.
 
-- Create a dedicated staging Supabase project, configure the local app to use it, and create the test accounts in [`LOCAL_TEST_ACCOUNTS.md`](./LOCAL_TEST_ACCOUNTS.md). No staging project or test accounts have been set up yet.
-- Apply the existing-project migrations in order: school partnerships/memberships, then school performance reporting. The fresh-project path is documented in [`supabase/README.md`](./supabase/README.md).
-- Exercise the real Supabase RPCs, triggers, RLS/service-role grants, consent lifecycle, and report pagination. Current automated tests use `MemStorage`; they do not prove the SQL migrations or production Supabase authorization work.
-- Run browser-based positive and negative checks with at least two schools: invitation email-address binding, expired/replaced join codes, multiple affiliations, leave/removal, non-member access denial, per-school consent, consent withdrawal, and report visibility.
-- Only after staging passes, apply the migrations to the intended production database. Do not treat pushing the application code as applying database changes.
+### Creator revenue and QA
 
-### 2. Close school onboarding, privacy, and operations gaps
+Independent creators are separate from school teachers. School teachers are paid by their school; school courses do not participate in creator revenue sharing.
 
-- Define and implement how Learnpedia verifies a school and confirms that its representatives are authorized. Admin approval currently creates an active school workspace but is not a complete document-verification workflow.
-- Add email delivery for school invitations, with delivery status and resend/revoke handling; invitations currently require the administrator to share the generated link manually.
-- Decide and implement verified-roster enrollment; it is not available yet.
-- Add an auditable history for school approvals, role changes, invitations, join-code lifecycle, membership changes, result imports, and consent events.
-- Decide whether guardian authorization is required for minors, and define age-appropriate consent, staff access limits, data retention, correction/export, and historical access policies before broad school use.
+- Learnpedia owns quality review and publication approval for public independent-creator courses.
+- Review originality/copyright, factual and curriculum quality, required lesson/quiz completeness, media/link functionality, and safety/privacy.
+- Creators own their submitted content and provide corrections/updates. Learnpedia may unpublish a course that fails QA or violates policy.
+- The proposed creator model is revenue share, not per-course student checkout: standard public subscriptions allocate 50% of net eligible revenue to a creator pool; a subscription attributed to a creator's link/code allocates 60% to that creator and 40% to Learnpedia.
+- For standard subscriptions, use a transparent, auditable engagement allocation. Course-completion weighting is the recommended starting policy, but the metric and treatment of creator-attributed sales must be finalized before payouts.
+- Payout is monthly on the 10th, with a ₦10,000 minimum; balances carry indefinitely. Refunds/chargebacks must be reflected in the ledger.
+- Creator applications, QA workflow, attribution, revenue ledger, payout processing, and creator removal workflow are future work. Do not advertise creator earnings until these exist.
 
-### 3. Complete Tier 2 partner operations
+### Certificates
 
-- Build official school profiles and school-authored posts, plus server-enforced public/school/group feed audiences, moderation, blocking, and reporting safeguards.
-- Add a validated external-results import workflow (CSV/spreadsheet preview, row-level errors, duplicate detection, correction/review, source/scale/term metadata, and export controls). External results must remain distinguishable from Learnpedia quiz, CBT, and project records.
-- Implement the agreed flat annual partnership pricing after deciding Tier 2/Tier 3 price differences, payment, renewal, grace period, cancellation, downgrade/suspension, and data handling after expiry.
-- Connect partnership status to entitlements. Approval currently creates an active Tier 2 workspace; paid lifecycle and entitlement enforcement are not implemented.
-- Refine performance reporting policy: who can see individual results, audit access, record retention, and whether/when guardian consent is needed. The current report only includes platform quiz scores, completed CBT scores, and project titles/statuses for active students who consented.
+Certificate issuance is explicitly deferred. Keep [`COURSE_COMPLETION_CERTIFICATES_README.md`](./COURSE_COMPLETION_CERTIFICATES_README.md) as future planning only; do not include certificates as a current school or learner entitlement.
 
-### 4. Build Tier 3 school-exclusive courses
+## Payment architecture for school checkout
 
-- Add school ownership to courses and school-scoped course management without changing public-course behavior.
-- Add explicit course rosters and enforce authorization in listings, search, APIs, lessons, media, enrollment, and progress—not only in the UI.
-- Add a distinct **School courses** area; a small home-page preview is optional and must not reveal unauthorized courses.
-- Define access and historical-progress behavior when a learner is removed from a course, leaves a school, or the partnership expires.
-- Test cross-school and subscription boundaries, multi-school learners, removed members, expired partnerships, and direct API requests.
+For the first school billing release, reuse the existing student's **payment infrastructure** to avoid building a second Paystack integration:
 
-### 5. Prepare for launch and scale
+- Reuse the Paystack provider, payment initialization pattern, signature verification, webhook delivery, reference/idempotency handling, and payment status conventions where compatible.
+- Give school admins a separate school billing UI. Resolve the school from the authenticated admin's active school membership; never trust a browser-supplied school ID as proof of authority.
+- Create school-specific invoice/payment records, or extend the payment record model with a clearly typed owner/resource (`learner` versus `school`). Store school ID, plan, term, included capacity, add-on quantity, coupon, expected amount, currency, provider reference, and status.
+- Calculate plan price, add-on price, and coupon discount on the server. Never accept a client-provided amount.
+- On a verified successful webhook, activate/extend the school's entitlement and its capacity. Do not update the payer's learner subscription profile or grant personal public-course access.
+- A school payment must remain attributable to both the authenticated payer and the school/invoice being paid.
+- Failed, duplicate, stale, refunded, or amount-mismatched webhooks must not activate or extend a school entitlement.
+- Reuse existing manual-payment review infrastructure only if it can record school/invoice ownership and only grant school entitlements after authorized approval. Do not treat a student's manual payment as school payment.
+- Keep learner checkout and learner coupons unchanged. Later, the payment domain can be generalized for organizations or self-serve custom pricing without mixing their entitlements into the first school release.
 
-- Complete staging and production migration runbooks, backups/rollback plans, support ownership, monitoring, and incident handling.
-- Re-test school boundaries after each feature that adds posts, imports, or private courses; the server uses a service-role Supabase client, so server authorization checks are essential.
-- Measure school usage and report-query load, then set operational limits and revisit infrastructure costs using measured traffic.
+## Recommended next build
 
-## Architecture considerations for this repository
+Build a shared, interactive learning-content experience for public Learnpedia courses and school courses. Keep school access enforcement, content authoring, downloads, and the course player connected, while keeping organization workspaces, creator payouts, and certificates deferred.
 
-The current application uses React/Vite, an Express API deployed through Vercel, and Supabase Auth/Postgres. This feature is a substantial multi-tenant product capability, not just a pricing-page or profile addition.
+### Step 0 — Verify applied migrations and billing deployment
 
-Before multi-school launch:
+1. ✅ The user reports that the prerequisite [`20261203000000_school_entitlements_and_capacity.sql`](./supabase/migrations/20261203000000_school_entitlements_and_capacity.sql) and billing migration [`20261203190000_school_billing_and_coupons.sql`](./supabase/migrations/20261203190000_school_billing_and_coupons.sql) have been applied.
+2. Confirm the entitlement/invoice/coupon tables, server-only function grants, and updated join/invitation RPCs are present. No application code automatically applies these SQL migrations.
+3. Verify quote, checkout, webhook, coupon activation, and renewal behavior against that database before enabling school checkout broadly.
 
-- School and school-membership concepts, school application approval, invitation/code affiliation, and consented performance reporting are implemented. School plans/entitlements, post audiences, external-result imports, and private-course rosters are not.
-- Decide whether school ownership belongs directly on course records or through a dedicated school-course relationship; preserve existing public-course behavior.
-- Enforce tenant and role authorization on every API operation. The server currently uses a Supabase service-role client for data access, so database RLS alone does not protect API calls made with that client; server authorization remains mandatory.
-- Use database constraints and indexes for school membership and course grants, and audit high-impact actions such as roster changes, result imports, and staff role changes.
-- Keep personal account IDs stable as school affiliations are added, removed, or changed.
-- Deliver schema changes as reviewed migrations with a backfill plan; test with multiple schools and adversarial cross-school access attempts before production rollout.
-- Avoid a platform migration solely to implement this product. First build the authorization model and measure actual operating costs on the current stack.
+**Exit condition:** both migrations and the deployed application version agree, and the school billing path has been verified against the intended database.
 
-## Explicitly not decided
+### Step 1 — School entitlement and paid-seat foundation (implemented in code)
 
-- Exact annual fee amounts, and whether Tier 2 and Tier 3 have different flat fees.
-- Partnership renewal, grace period, downgrade, cancellation, and data-export behavior.
-- Whether guardian authorization is required for minors in addition to the implemented student self-consent.
-- School staff roles and limits on who can see individual versus aggregate performance.
-- External-result CSV columns, grading scales, duplicate handling, and correction workflow.
-- Moderation ownership and the detailed visibility rules for school/group posts.
-- Whether schools may sponsor learner subscriptions in a future offering.
-- Whether home-page school-course previews are shown to everyone affiliated with the school or only to students with a course roster grant. The access rule remains strict either way.
+The initial implementation now includes:
+
+- ✅ A typed plan catalog for Basic/Pro prices and included student/teacher capacity.
+- ✅ A term-scoped entitlement history table with student add-on blocks and grant/revocation audit fields.
+- ✅ Super-admin manual entitlement grants for administrative overrides.
+- ✅ Separate paid student/teacher seat assignments, assigned only to active matching school members.
+- ✅ Transactional seat-capacity enforcement; school affiliations remain independent of paid seats so social participation need not be subscription-gated.
+- ✅ Automatic seat revocation when the corresponding school membership ends or changes role.
+- ✅ Entitlement checks for school member listing and performance reporting.
+
+The payment path is not a full billing lifecycle: school bank transfers, refund requests/provider refund initiation, automated expiry reminders, and production database verification remain outstanding. Keep student checkout and learner subscription entitlements unchanged.
+
+Private-course listing, authoring, course/module editing, student and class roster management, archive/restore, and roster-authorized viewing are implemented for School Pro through server APIs. Basic/Pro resource publishing supports text notes or assignment instructions and private PDF attachments up to 3 MB, assigned to individual students, classes, or both. PDFs are stored in a private bucket and served through 60-second signed URLs after server authorization. Resource editing and file replacement are not included yet. School course video URLs are supplied by staff and are not transformed into protected assets; do not use public links for confidential materials. School administrator account limits are also not modeled yet; the original Basic proposal includes one admin account, and the Pro allowance still needs confirmation.
+
+**Exit condition:** an approved but unentitled school can maintain school affiliations for community use, but cannot receive paid student/teacher seats or use paid school reporting; an active entitlement permits seats only within its plan capacity.
+
+### Step 2 — School checkout and coupons (implemented in code; migration reported applied)
+
+1. ✅ School admins can select a plan and add-on blocks, apply a coupon, preview server-calculated totals, and continue through Paystack.
+2. ✅ School invoices are school-owned; the payer's learner subscription and course access are not changed.
+3. ✅ Signed Paystack webhook fulfillment is idempotent and grants only the school's 90-day entitlement. Zero-due 100% coupon invoices activate without opening Paystack.
+4. ✅ Super admins can create/deactivate school coupons with a discount percentage, optional expiry, and optional usage cap.
+5. ✅ Failed/abandoned Paystack reservations can be released after server-side transaction verification. Failed checkout initialization releases the reservation.
+6. Verify Paystack checkout, duplicate webhooks, wrong amount/currency, coupon usage limits, 60% and 100% discounts, add-on pricing, retries, and 90-day renewals against the intended database.
+
+**Still needed for full school billing:** bank-transfer submission/review, initiating refunds and supporting the 14-day guarantee, and reminder notifications. Do not treat those capabilities as implemented.
+
+**Exit condition:** after migrations are applied and verified, a school can pay for a term and/or 50-student blocks; a verified payment or all-covered coupon activates only that school's matching entitlement.
+
+### Step 3 — Interactive learning and school access (implemented in code; assessment migration pending)
+
+Use one reusable lesson-content format and player for public Learnpedia courses and school courses. The public-course interaction flow and School Pro private-course flow, including progress tracking and quizzes, are implemented in code. Basic/Pro school resources support individual and class-wide targeting.
+
+1. ✅ Typed reveal and flashcard blocks are stored separately from legacy Markdown; existing module content remains unchanged.
+2. ✅ The public course editor and Word importer can create reveal explanations and flashcards; existing `.docx` headings and documents remain supported.
+3. ✅ Public and School Pro course viewers share the same reveal/card components and print-to-PDF sheet.
+4. ✅ School Pro staff can create private module/lesson courses and assign them to individually eligible students, active classes, or both. Class-derived grants follow active class membership and retain the 28-day read grace period after class removal/archive or class-target removal. Server endpoints check active school, Pro entitlement, staff role/seat, student membership/seat, and course grants; courses do not appear in the public catalog.
+5. ✅ Student removal or seat revocation starts a 28-day read grace period. Archiving a course starts the same read-only grace period for its roster. School-term expiry also allows the agreed grace window.
+6. ✅ Basic and Pro school staff can publish text notes, PDF materials, and assignments with an optional due date to selected eligible students. Student access requires an active school membership, school entitlement, and student seat. PDF files are private and downloaded through short-lived, authorized URLs.
+7. ✅ School classes are scoped to a school and academic year. Students may belong to multiple classes. Staff can create/archive/restore classes and reconcile rosters; only eligible students with active seats can be added.
+8. ✅ Basic/Pro resource publishing supports targeting individual students and/or active classes. Class-target access changes dynamically with the student's active class membership, class status, school entitlement, and student seat.
+9. ✅ School Pro course details/modules can be edited; modules and their lesson trees can be deleted; staff can change the roster and archive/restore courses. Removed students retain a 28-day read grace period. Public modules already support editing and now support deletion.
+10. ✅ School Pro staff can author, revise, and archive quizzes for lessons and review current assigned-student progress. Quiz scoring happens server-side; answers stay private until an attempt is submitted. Students can complete lessons without quizzes manually, while published quizzes require a passing score.
+11. ✅ Grace access is read-only: students may view lessons and their history but cannot submit quiz attempts or record new completions without active School Pro course access.
+12. Apply and verify `20261203250000_school_pro_course_progress_and_quizzes.sql` before deploying these assessment flows.
+13. ✅ Keep public-course subscriptions independent: joining a school or paying a school invoice does not change learner subscription state.
+
+**Exit condition:** after applying the assessment migration, School Pro quiz answers remain hidden until server grading; only passing the current quiz revision records quiz-based completion; lessons without a quiz can be marked complete; student and staff progress reflects persisted records; grace-period access is read-only; and class/roster access, older Word uploads, and print exports retain their existing behavior.
+
+### Step 4 — Complete school operations
+
+- ✅ Paid student/teacher seat usage is displayed and capacity limits are enforced in school administration. Teacher add-on pricing remains undecided.
+- Confirm school-admin account limits for Basic and Pro, then enforce them without restricting free school affiliation or Strings participation.
+- Add school verification, invitation email delivery, resend/revoke, and verified roster enrollment.
+- Add auditable history for approvals, payments/coupons/refunds, capacity changes, staff and student rosters, course grants, and consent.
+- Complete guardian/age-appropriate consent decisions before broad use with minors.
+- Build external exam import as a separate source with validation, preview, error reporting, correction, and audit history.
+- Add school-specific performance policies and reports without exposing one school's records to another.
+
+### Step 5 — Later products
+
+- Organization workspaces and billing, only after requirements are approved separately.
+- Public creator applications, QA, subscription revenue allocation, referral attribution, ledger, and payouts.
+- Certificates.
+- School/group community publishing and moderation.
+
+## Testing and launch requirements
+
+Before production launch, test:
+
+- Approved but unpaid school cannot access paid tools or student resources.
+- Valid checkout enables only the paid school plan and term.
+- A learner's personal subscription does not change school billing or private-course access.
+- A school payment does not set the school admin's or students' `has_active_subscription`.
+- Coupon scope, expiry, usage limits, retries, refunds, and final invoice amounts.
+- Legacy and interactive DOCX imports, learner rendering, accessible card/reveal controls, and authorized PDF/print downloads.
+- Student and teacher limits, add-on capacity, concurrent admission, and failed/duplicate payment handling.
+- Multi-school learners, course rosters, student removal, school departure, term expiry, the 28-day grace period, and course archive/reactivation.
+- Direct API/media requests and cross-school IDs are denied when unauthorized.
+- Consent and performance report visibility remains school-specific.
+
+Keep schema changes in reviewed migrations with a rollback/backfill plan. The API uses a Supabase service-role client, so server authorization checks are required even when database RLS is enabled. Re-test tenant boundaries whenever a feature adds school resources.
+
+## Explicitly deferred or unresolved
+
+- Whether school plans should also sponsor access to selected public Learnpedia courses. The initial recommendation is **no**: school fees cover school tools and school-owned resources; individual subscriptions continue to govern public-catalog access.
+- How to process school bank transfers and refund requests, including the 14-day school guarantee.
+- Teacher overage price and add-on policy.
+- Detailed refund handling for used add-on blocks and payment-provider fees.
+- Historical school-report access after a learner leaves, guardian authorization for minors, and data-retention periods.
+- Exact creator engagement metric, attribution windows, and chargeback allocation.
+- Organization pricing, workspace, user limits, and entitlements.
+- Certificate rules and implementation.

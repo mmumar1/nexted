@@ -78,8 +78,28 @@ Video: https://www.youtube.com/watch?v=VIDEO_ID
 
 - **Images:** Use an HTTP or HTTPS link to an image that learners can access. The image is inserted into the explanation at that position. Embedded images pasted into the Word document are not supported.
 - **Videos:** Use a YouTube video link. Up to five videos are supported per lesson.
-- **Audio links, non-YouTube videos, quizzes, flashcards, and H5P embeds** are not supported by this importer.
+- **Audio links, non-YouTube videos, and H5P embeds** are not supported by this importer.
 - Add quizzes separately using Learnpedia's existing quiz workflow.
+
+### Add reveal explanations and flashcards
+
+These optional markers work inside a lesson. They do not change the existing course/module/lesson headings.
+
+```text
+Reveal: Why does ice float?
+Ice is less dense than liquid water, so it remains at the surface.
+End reveal
+
+Flashcard: Mitochondria => The cell's energy-producing organelle.
+```
+
+Use one `Reveal:` line followed by its explanation and an `End reveal` line. Use `Flashcard: front => back` for a card. Multiple reveal and card blocks can be added to one lesson. The importer validates and previews these blocks before saving. Existing documents without these markers import as before.
+
+When viewing a lesson, learners can open reveal explanations and flip cards. **Print / save as PDF** opens the browser's print dialog with lesson notes, reveal answers, video links, and both sides of each card; choose **Save as PDF** in the browser's print options.
+
+## School course compatibility
+
+The public-course flow now supports typed reveal and flashcard blocks. School-course authoring and the school-specific access-controlled learning area are not yet connected to this shared content format. Before enabling school print/export, apply the same school membership, active-term, paid-seat, and course-roster checks to downloads as to on-screen content.
 
 ## Create a new course or add to an existing one
 

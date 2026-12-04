@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, BookOpenCheck, Play } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpenCheck, Download, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -12,6 +12,7 @@ import { normalizeYouTubeEmbedUrl } from "@/lib/video";
 import { getModuleDisplayLabel } from "@/lib/module-utils";
 import { QuizMarkdownContent } from "@/components/quiz/quiz-markdown";
 import { LessonSpeechControls } from "@/components/course/lesson-speech-controls";
+import { LessonContentBlocks, LessonContentPrintSheet, printLessonAsPdf } from "@/components/course/lesson-content-blocks";
 import type { Module } from "@shared/schema";
 
 interface ModuleContentProps {
@@ -65,6 +66,7 @@ export function ModuleContent({
       <div className="px-5 py-6 sm:px-7">
         <LessonSpeechControls source={module.content} />
         <QuizMarkdownContent source={module.content} enableImageLightbox />
+        <LessonContentBlocks blocks={module.contentBlocks} />
 
         {module.imageUrl && (
           <img src={module.imageUrl} alt="" className="mt-6 max-h-80 w-full rounded-md object-cover" />
@@ -94,6 +96,10 @@ export function ModuleContent({
         )}
 
         <div className="mt-8 flex flex-wrap gap-3 border-t pt-5">
+          <Button type="button" variant="outline" className="no-print gap-2" onClick={printLessonAsPdf}>
+            <Download className="h-4 w-4" />
+            Print / save as PDF
+          </Button>
           {module.hasQuiz && (
             <Button className="gap-2" onClick={onTakeQuiz} data-testid={`button-take-quiz-${module.id}`}>
               <Play className="h-4 w-4" />
@@ -101,6 +107,12 @@ export function ModuleContent({
             </Button>
           )}
         </div>
+        <LessonContentPrintSheet
+          title={module.title}
+          content={module.content}
+          blocks={module.contentBlocks}
+          videos={module.videoUrls?.length ? module.videoUrls : module.videoUrl ? [module.videoUrl] : []}
+        />
 
         <Dialog
           open={requiresSubscription && showSubscriptionPrompt}
@@ -154,14 +166,15 @@ export function ModuleContent({
       </div>
 
       <footer className="flex items-center justify-between gap-3 border-t px-5 py-4 sm:px-7">
-        <Button variant="ghost" className="gap-2" disabled={!previousModule} onClick={() => previousModule && onSelectModule(previousModule.id)}>
+        <Button variant="ghost" className="no-print gap-2" disabled={!previousModule} onClick={() => previousModule && onSelectModule(previousModule.id)}>
           <ArrowLeft className="h-4 w-4" />
           <span className="hidden sm:inline">Previous module</span>
           <span className="sm:hidden">Previous</span>
         </Button>
         <Button
           variant="outline"
-          className="gap-2"
+          className="no-print gap-2"
+          data-print-hidden
           disabled={!nextModule && !requiresSubscription}
           aria-expanded={requiresSubscription ? showSubscriptionPrompt : undefined}
           onClick={() => {

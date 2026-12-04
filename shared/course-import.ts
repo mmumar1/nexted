@@ -1,10 +1,12 @@
 import { z } from "zod";
 import { httpImageUrlSchema, youtubeVideoUrlSchema } from "./schema.js";
+import { lessonContentBlocksSchema } from "./lesson-content.js";
 
 export const courseImportModuleSchema = z.object({
   title: z.string().trim().min(1).max(200),
   order: z.number().int().min(1).max(1000),
   content: z.string().max(30_000),
+  contentBlocks: lessonContentBlocksSchema.optional(),
   videoUrls: z.array(youtubeVideoUrlSchema).max(5),
   parentIndex: z.number().int().min(0).nullable(),
 });
@@ -27,7 +29,7 @@ export const courseImportPayloadSchema = z.object({
   const lessonCounts = new Map<number, number>();
   modules.forEach((module, index) => {
     if (module.parentIndex === null) {
-      if (module.content || module.videoUrls.length) {
+      if (module.content || module.videoUrls.length || module.contentBlocks?.length) {
         context.addIssue({
           code: z.ZodIssueCode.custom,
           path: ["modules", index],

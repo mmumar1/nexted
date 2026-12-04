@@ -3,6 +3,7 @@ import type { User } from "@shared/schema";
 import { isSubscriptionActive } from "@shared/payment-plans";
 import { supabase } from "@/lib/supabase";
 import { mapSupabaseProfileToUser, type SupabaseProfile } from "@/lib/auth-utils";
+import { AppLoadingScreen } from "@/components/app-loading-screen";
 
 interface AuthContextType {
   user: User | null;
@@ -154,14 +155,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="text-center">
-          <div className="w-12 h-12 border-4 border-primary border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-          <p className="text-muted-foreground">Loading...</p>
-        </div>
-      </div>
-    );
+    return <AppLoadingScreen />;
   }
 
   return (

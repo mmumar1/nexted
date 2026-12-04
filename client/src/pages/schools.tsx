@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/lib/auth-context";
+import { SCHOOL_PLANS, type SchoolPlanId } from "@shared/school-plans";
 import type {
   SchoolMemberSummary,
   SchoolPerformanceConsentStatus,
@@ -29,6 +30,42 @@ interface CreatedSchoolInvitation {
   role: string;
   token: string;
   expiresAt: string;
+}
+
+interface SchoolBillingInvoice {
+  id: string;
+  plan: SchoolPlanId;
+  student_addon_blocks: number;
+  total_amount: number;
+  discount_percent: number;
+  discount_amount: number;
+  status: "pending" | "paid" | "failed" | "refunded";
+  authorization_url: string | null;
+  created_at: string;
+  expires_at: string;
+  term_starts_at: string | null;
+  term_ends_at: string | null;
+}
+
+interface SchoolBilling {
+  entitlement: {
+    plan: SchoolPlanId;
+    startsAt: string;
+    endsAt: string;
+    studentAddonBlocks: number;
+  } | null;
+  usage: { studentSeatsAssigned: number; teacherSeatsAssigned: number };
+  invoices: SchoolBillingInvoice[];
+}
+
+interface SchoolInvoiceQuote {
+  plan: SchoolPlanId;
+  studentAddonBlocks: number;
+  baseAmount: number;
+  addonAmount: number;
+  discountPercent: number;
+  discountAmount: number;
+  totalAmount: number;
 }
 
 function mergePerformancePages(pages: SchoolPerformanceReport[]): SchoolStudentPerformance[] {
@@ -88,6 +125,10 @@ export default function SchoolsPage() {
   const [inviteRole, setInviteRole] = useState("student");
   const [createdCode, setCreatedCode] = useState<CreatedSchoolJoinCode | null>(null);
   const [createdInvitation, setCreatedInvitation] = useState<CreatedSchoolInvitation | null>(null);
+  const [billingPlan, setBillingPlan] = useState<SchoolPlanId>("basic");
+  const [addonBlocks, setAddonBlocks] = useState("0");
+  const [couponCode, setCouponCode] = useState("");
+  const [billingQuote, setBillingQuote] = useState<SchoolInvoiceQuote | null>(null);
   const acceptingToken = useRef<string | null>(null);
   const urlInvitation = new URLSearchParams(window.location.search).get("invite");
   const savedInvitation = window.sessionStorage.getItem("pending-school-invitation");
@@ -129,6 +170,12 @@ export default function SchoolsPage() {
     ) as Promise<SchoolPerformanceReport>,
     getNextPageParam: (lastPage) => lastPage.hasMore ? lastPage.page + 1 : undefined,
     enabled: !!selectedSchoolId && isSchoolAdmin,
+  });
+  const billing = useQuery<SchoolBilling>({
+    queryKey: ["/api/schools", selectedSchoolId, "billing"],
+    queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/billing`),
+    enabled: !!selectedSchoolId && isSchoolAdmin,
+    refetchInterval: (query) => query.state.data?.invoices.some((invoice) => invoice.status === "pending") ? 15_000 : false,
   });
   const performanceStudents = useMemo(
     () => mergePerformancePages(performanceReport.data?.pages ?? []),
@@ -229,6 +276,50 @@ export default function SchoolsPage() {
     onError: (error: Error) => toast({ title: "Could not update performance sharing", description: error.message, variant: "destructive" }),
   });
 
+  const previewSchoolInvoice = useMutation({
+    mutationFn: () => apiRequest("POST", `/api/schools/${selectedSchoolId}/billing/quote`, {
+      plan: billingPlan,
+      studentAddonBlocks: Number(addonBlocks),
+      couponCode: couponCode.trim() || undefined,
+    }) as Promise<SchoolInvoiceQuote>,
+    onSuccess: (quote) => setBillingQuote(quote),
+    onError: (error: Error) => {
+      setBillingQuote(null);
+      toast({ title: "Could not calculate school invoice", description: error.message, variant: "destructive" });
+    },
+  });
+
+  const checkoutSchoolInvoice = useMutation({
+    mutationFn: () => apiRequest("POST", `/api/schools/${selectedSchoolId}/billing/checkout`, {
+      plan: billingPlan,
+      studentAddonBlocks: Number(addonBlocks),
+      couponCode: couponCode.trim() || undefined,
+    }) as Promise<{ authorizationUrl: string | null; paidByCoupon: boolean }>,
+    onSuccess: async (result) => {
+      await queryClient.invalidateQueries({ queryKey: ["/api/schools", selectedSchoolId, "billing"] });
+      if (result.authorizationUrl) {
+        window.location.assign(result.authorizationUrl);
+        return;
+      }
+      toast({ title: "School term activated", description: "The coupon covered the full plan price." });
+      setBillingQuote(null);
+    },
+    onError: (error: Error) => toast({ title: "School checkout could not start", description: error.message, variant: "destructive" }),
+  });
+
+  const refreshSchoolInvoice = useMutation({
+    mutationFn: (invoiceId: string) => apiRequest(
+      "POST",
+      `/api/schools/${selectedSchoolId}/billing/invoices/${invoiceId}/refresh`,
+      {},
+    ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["/api/schools", selectedSchoolId, "billing"] });
+      toast({ title: "School payment status refreshed" });
+    },
+    onError: (error: Error) => toast({ title: "Could not refresh payment status", description: error.message, variant: "destructive" }),
+  });
+
   const copyToClipboard = async (value: string, label: string) => {
     try {
       await navigator.clipboard.writeText(value);
@@ -264,7 +355,10 @@ export default function SchoolsPage() {
       <main className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
         <header>
           <p className="text-sm font-medium text-primary">Learnpedia partnerships</p>
-          <h1 className="mt-1 text-3xl font-bold">My schools</h1>
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-3">
+            <h1 className="text-3xl font-bold">My schools</h1>
+            <Button asChild variant="outline"><Link href="/school-learning">School learning</Link></Button>
+          </div>
           <p className="mt-2 text-muted-foreground">
             Your Learnpedia account is personal. You can belong to multiple schools without transferring your subscriptions or learning history.
           </p>
@@ -388,6 +482,151 @@ export default function SchoolsPage() {
 
                 {isSchoolAdmin && (
                   <>
+                    <Card>
+                      <CardHeader>
+                        <CardTitle>School subscription and billing</CardTitle>
+                        <CardDescription>
+                          School plans are separate from learner subscriptions. A paid term lasts 90 days from payment; renewal is manual. Student add-on blocks cost ₦5,000 each and are not discounted by coupons.
+                        </CardDescription>
+                      </CardHeader>
+                      <CardContent className="space-y-5">
+                        {billing.isLoading && <p className="text-sm text-muted-foreground">Loading school billing…</p>}
+                        {billing.isError && (
+                          <div>
+                            <p className="text-sm text-destructive">Could not load school billing information.</p>
+                            <Button className="mt-2" size="sm" variant="outline" onClick={() => billing.refetch()}>Try again</Button>
+                          </div>
+                        )}
+                        {billing.data?.entitlement && (
+                          <div className="rounded-md border bg-muted/30 p-3 text-sm">
+                            <p className="font-semibold">
+                              {SCHOOL_PLANS[billing.data.entitlement.plan].name} · active until{" "}
+                              {new Date(billing.data.entitlement.endsAt).toLocaleDateString("en-NG")}
+                            </p>
+                            <p className="mt-1 text-muted-foreground">
+                              {billing.data.usage.studentSeatsAssigned} student seats · {billing.data.usage.teacherSeatsAssigned} teacher seats assigned
+                            </p>
+                          </div>
+                        )}
+
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <div className="space-y-2">
+                            <Label htmlFor="school-billing-plan">School plan</Label>
+                            <select
+                              id="school-billing-plan"
+                              className="h-10 w-full rounded-md border bg-background px-3 text-sm"
+                              value={billingPlan}
+                              onChange={(event) => {
+                                setBillingPlan(event.target.value as SchoolPlanId);
+                                setBillingQuote(null);
+                              }}
+                            >
+                              <option value="basic">School Basic · ₦50,000 / 90 days</option>
+                              <option value="pro">School Pro · ₦120,000 / 90 days</option>
+                            </select>
+                          </div>
+                          <div className="space-y-2">
+                            <Label htmlFor="school-addon-blocks">Additional 50-student blocks</Label>
+                            <Input
+                              id="school-addon-blocks"
+                              type="number"
+                              min="0"
+                              max="1000"
+                              step="1"
+                              value={addonBlocks}
+                              onChange={(event) => {
+                                setAddonBlocks(event.target.value);
+                                setBillingQuote(null);
+                              }}
+                            />
+                          </div>
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="school-coupon-code">School coupon code (optional)</Label>
+                          <Input
+                            id="school-coupon-code"
+                            value={couponCode}
+                            maxLength={32}
+                            autoCapitalize="characters"
+                            onChange={(event) => {
+                              setCouponCode(event.target.value.toUpperCase());
+                              setBillingQuote(null);
+                            }}
+                            placeholder="Enter code"
+                          />
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={previewSchoolInvoice.isPending || !addonBlocks.trim()}
+                            onClick={() => previewSchoolInvoice.mutate()}
+                          >
+                            {previewSchoolInvoice.isPending ? "Calculating…" : "Preview invoice"}
+                          </Button>
+                          <Button
+                            type="button"
+                            disabled={!billingQuote || checkoutSchoolInvoice.isPending || !!billing.data?.invoices.some((invoice) => invoice.status === "pending")}
+                            onClick={() => checkoutSchoolInvoice.mutate()}
+                          >
+                            {checkoutSchoolInvoice.isPending ? "Starting checkout…" : billingQuote?.totalAmount === 0 ? "Activate with coupon" : "Continue to Paystack"}
+                          </Button>
+                        </div>
+                        {billingQuote && (
+                          <dl className="grid gap-2 rounded-md border p-3 text-sm sm:grid-cols-2">
+                            <div><dt className="text-muted-foreground">Base plan</dt><dd className="font-medium">₦{billingQuote.baseAmount.toLocaleString("en-NG")}</dd></div>
+                            <div><dt className="text-muted-foreground">Student add-ons</dt><dd className="font-medium">₦{billingQuote.addonAmount.toLocaleString("en-NG")}</dd></div>
+                            {billingQuote.discountPercent > 0 && (
+                              <div><dt className="text-muted-foreground">Coupon ({billingQuote.discountPercent}%, base plan only)</dt><dd className="font-medium">−₦{billingQuote.discountAmount.toLocaleString("en-NG")}</dd></div>
+                            )}
+                            <div><dt className="text-muted-foreground">Total due</dt><dd className="font-semibold">₦{billingQuote.totalAmount.toLocaleString("en-NG")}</dd></div>
+                          </dl>
+                        )}
+
+                        <div className="space-y-3 border-t pt-4">
+                          <h3 className="font-semibold">Recent invoices</h3>
+                          {!billing.isLoading && !billing.isError && !billing.data?.invoices.length && (
+                            <p className="text-sm text-muted-foreground">No school invoices yet.</p>
+                          )}
+                          {billing.data?.invoices.map((invoice) => {
+                            const checkoutExpired = new Date(invoice.expires_at).getTime() <= Date.now();
+                            return (
+                              <div key={invoice.id} className="flex flex-col gap-3 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between">
+                                <div className="text-sm">
+                                  <p className="font-medium">
+                                    {SCHOOL_PLANS[invoice.plan].name} · ₦{Number(invoice.total_amount).toLocaleString("en-NG")} · {invoice.status}
+                                  </p>
+                                  {invoice.term_ends_at && (
+                                    <p className="text-muted-foreground">Term ends {new Date(invoice.term_ends_at).toLocaleDateString("en-NG")}</p>
+                                  )}
+                                  {invoice.discount_percent > 0 && (
+                                    <p className="text-muted-foreground">Coupon discount: {invoice.discount_percent}% of base plan</p>
+                                  )}
+                                </div>
+                                {invoice.status === "pending" && (
+                                  <div className="flex flex-wrap gap-2">
+                                    {invoice.authorization_url && !checkoutExpired && (
+                                      <Button size="sm" variant="outline" onClick={() => window.location.assign(invoice.authorization_url!)}>
+                                        Resume Paystack
+                                      </Button>
+                                    )}
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={!checkoutExpired || refreshSchoolInvoice.isPending}
+                                      onClick={() => refreshSchoolInvoice.mutate(invoice.id)}
+                                    >
+                                      Refresh payment status
+                                    </Button>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </CardContent>
+                    </Card>
+
                     <Card>
                       <CardHeader>
                         <CardTitle>Student performance</CardTitle>

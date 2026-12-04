@@ -38,6 +38,17 @@ function hash(value: string) {
   return createHash("sha256").update(value).digest("hex");
 }
 
+function basicEntitlement() {
+  const now = Date.now();
+  return {
+    plan: "basic" as const,
+    startsAt: new Date(now - 60_000),
+    endsAt: new Date(now + 30 * 24 * 60 * 60 * 1000),
+    studentAddonBlocks: 0,
+    reason: "Test school term entitlement",
+  };
+}
+
 describe("school partnerships and affiliations", () => {
   it("approves separate school workspaces and lets a learner join multiple schools", async () => {
     const storage = new MemStorage();
@@ -75,6 +86,8 @@ describe("school partnerships and affiliations", () => {
     assert.ok(secondApplication);
     const firstSchool = await storage.approveSchoolPartnership(firstApplication.id, reviewer.id);
     const secondSchool = await storage.approveSchoolPartnership(secondApplication.id, reviewer.id);
+    await storage.grantSchoolEntitlement(firstSchool.id, reviewer.id, basicEntitlement());
+    await storage.grantSchoolEntitlement(secondSchool.id, reviewer.id, basicEntitlement());
 
     const firstCode = "FIRST-SCHOOL-CODE";
     const secondCode = "SECOND-SCHOOL-CODE";
@@ -111,7 +124,7 @@ describe("school partnerships and affiliations", () => {
       email: "reviewer@example.com",
       password: "password",
       fullName: "Learnpedia Admin",
-      role: "admin",
+      role: "super_admin",
     });
     const owner = await storage.createUser({
       email: "owner@example.com",
@@ -135,6 +148,7 @@ describe("school partnerships and affiliations", () => {
     const [application] = await storage.getPartnershipInterests();
     assert.ok(application);
     const school = await storage.approveSchoolPartnership(application.id, reviewer.id);
+    await storage.grantSchoolEntitlement(school.id, reviewer.id, basicEntitlement());
     const rawToken = "single-use-school-invitation-token";
     await storage.createSchoolInvitation(
       school.id,
@@ -231,6 +245,8 @@ describe("school partnerships and affiliations", () => {
     assert.ok(secondApplication);
     const firstSchool = await storage.approveSchoolPartnership(firstApplication.id, reviewer.id);
     const secondSchool = await storage.approveSchoolPartnership(secondApplication.id, reviewer.id);
+    await storage.grantSchoolEntitlement(firstSchool.id, reviewer.id, basicEntitlement());
+    await storage.grantSchoolEntitlement(secondSchool.id, reviewer.id, basicEntitlement());
     const firstCode = hash("FIRST-SCHOOL-CODE");
     const secondCode = hash("SECOND-SCHOOL-CODE");
     const expiresAt = new Date(Date.now() + 60_000);
@@ -365,5 +381,79 @@ describe("school partnerships and affiliations", () => {
     await storage.grantSchoolPerformanceConsent(firstSchool.id, learner.id, "school-performance-v1");
     assert.equal(await storage.removeSchoolMember(firstSchool.id, learner.id), true);
     assert.equal((await storage.getSchoolPerformanceConsent(firstSchool.id, learner.id)).consented, false);
+  });
+
+  it("keeps school affiliation free and enforces paid access through separate seats", async () => {
+    const storage = new MemStorage();
+    const reviewer = await storage.createUser({
+      email: "reviewer@example.com",
+      password: "password",
+      fullName: "Learnpedia Admin",
+      role: "super_admin",
+    });
+    const owner = await storage.createUser({
+      email: "owner@example.com",
+      password: "password",
+      fullName: "School Admin",
+      role: "student",
+    });
+    const learners = await Promise.all([0, 1, 2, 3].map((index) => storage.createUser({
+      email: `member-${index}@example.com`,
+      password: "password",
+      fullName: `Member ${index}`,
+      role: "student",
+    })));
+    await storage.createPartnershipInterest(applicationInput("Capacity School", owner.email));
+    const [application] = await storage.getPartnershipInterests();
+    assert.ok(application);
+    const school = await storage.approveSchoolPartnership(application.id, reviewer.id);
+    const code = hash("CAPACITY-SCHOOL-CODE");
+    const expiresAt = new Date(Date.now() + 60_000);
+    await storage.createSchoolJoinCode(school.id, owner.id, code, expiresAt);
+
+    await storage.joinSchoolWithCode(code, learners[0].id);
+    assert.equal((await storage.getSchoolMembership(school.id, learners[0].id))?.role, "student");
+
+    for (const [index, learner] of learners.slice(1).entries()) {
+      const tokenHash = hash(`teacher-invitation-${index}`);
+      await storage.createSchoolInvitation(
+        school.id,
+        learner.email,
+        "teacher",
+        owner.id,
+        tokenHash,
+        expiresAt,
+      );
+      await storage.acceptSchoolInvitation(tokenHash, learner.id);
+    }
+
+    await assert.rejects(
+      storage.grantSchoolSeat(school.id, owner.id, learners[0].id, "student"),
+      /active school subscription is required/,
+    );
+
+    const entitlement = await storage.grantSchoolEntitlement(school.id, reviewer.id, basicEntitlement());
+    assert.equal(entitlement.plan, "basic");
+    assert.equal((await storage.getActiveSchoolEntitlement(school.id))?.id, entitlement.id);
+
+    await storage.grantSchoolSeat(school.id, owner.id, learners[0].id, "student");
+    await storage.grantSchoolSeat(school.id, owner.id, learners[1].id, "teacher");
+    await storage.grantSchoolSeat(school.id, owner.id, learners[2].id, "teacher");
+    await assert.rejects(
+      storage.grantSchoolSeat(school.id, owner.id, learners[3].id, "teacher"),
+      /teacher limit reached/,
+    );
+    assert.equal((await storage.getSchoolMembers(school.id)).length, 5);
+    assert.equal((await storage.getSchoolSeatAssignments(school.id)).length, 3);
+
+    await storage.revokeSchoolSeat(school.id, owner.id, learners[1].id, "teacher");
+    await storage.grantSchoolSeat(school.id, owner.id, learners[3].id, "teacher");
+    assert.equal((await storage.getSchoolSeatAssignments(school.id)).length, 3);
+
+    assert.equal(await storage.leaveSchool(school.id, learners[0].id), true);
+    assert.equal(
+      (await storage.getSchoolSeatAssignments(school.id)).some((seat) => seat.userId === learners[0].id),
+      false,
+    );
   });
 });

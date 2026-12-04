@@ -189,6 +189,7 @@ export async function parseCourseDocx(file: File): Promise<CourseImportParseResu
   const lessonOrders = new Map<number, number>();
   let moduleOrder = 0;
   let descriptionFound = false;
+  let activeReveal: { title: string; content: string[] } | null = null;
 
   for (let paragraphIndex = 0; paragraphIndex < elements.length; paragraphIndex++) {
     const element = elements[paragraphIndex];
@@ -201,6 +202,36 @@ export async function parseCourseDocx(file: File): Promise<CourseImportParseResu
     const tag = element.tagName.toLowerCase();
     const heading = headingInfo(element);
     const text = heading?.text ?? elementText(element);
+
+    if (activeReveal) {
+      if (/^end reveal$/i.test(text)) {
+        const revealContent = activeReveal.content.join("\n\n").trim();
+        if (!revealContent) {
+          errors.push(`Reveal "${activeReveal.title}" is missing its explanation.`);
+        } else if (currentLessonIndex !== null) {
+          const lesson = modules[currentLessonIndex];
+          if (lesson) {
+            lesson.contentBlocks ??= [];
+            lesson.contentBlocks.push({
+              type: "reveal",
+              title: activeReveal.title,
+              content: revealContent,
+            });
+          }
+        }
+        activeReveal = null;
+        continue;
+      }
+      if (heading) {
+        errors.push(`Reveal "${activeReveal.title}" is missing an "End reveal" line before the next heading.`);
+        activeReveal = null;
+      } else {
+        const revealBlock = markdownBlock(element);
+        if (revealBlock) activeReveal.content.push(revealBlock);
+        continue;
+      }
+    }
+
     if (heading) {
       if (heading.level === 1) continue;
       if (heading.level === 2) {
@@ -219,6 +250,7 @@ export async function parseCourseDocx(file: File): Promise<CourseImportParseResu
           title: match[2].trim(),
           order: moduleOrder,
           content: "",
+          contentBlocks: [],
           videoUrls: [],
           parentIndex: null,
         });
@@ -248,6 +280,7 @@ export async function parseCourseDocx(file: File): Promise<CourseImportParseResu
         title: match[2].trim(),
         order,
         content: "",
+        contentBlocks: [],
         videoUrls: [],
         parentIndex: currentModuleIndex,
       });
@@ -265,6 +298,38 @@ export async function parseCourseDocx(file: File): Promise<CourseImportParseResu
       if (currentModuleIndex !== null) {
         errors.push(`Paragraph ${paragraphIndex + 1}: Content "${text.slice(0, 60)}" is outside a lesson. Add it beneath a Lesson heading.`);
       }
+      continue;
+    }
+
+    const revealStart = text.match(/^Reveal:\s*(.+)$/i);
+    if (revealStart) {
+      activeReveal = { title: revealStart[1].trim(), content: [] };
+      continue;
+    }
+    if (/^Reveal\s*:/i.test(text)) {
+      errors.push("Reveal prompts cannot be empty. Use 'Reveal: Prompt', an explanation, then 'End reveal'.");
+      continue;
+    }
+
+    if (/^End reveal$/i.test(text)) {
+      errors.push('Found "End reveal" without a matching "Reveal: Prompt" line.');
+      continue;
+    }
+
+    const flashcard = text.match(/^Flashcard:\s*(.+?)\s*=>\s*(.+)$/i);
+    if (flashcard) {
+      const lesson = modules[currentLessonIndex];
+      if (!lesson) continue;
+      lesson.contentBlocks ??= [];
+      lesson.contentBlocks.push({
+        type: "flashcard",
+        front: flashcard[1].trim(),
+        back: flashcard[2].trim(),
+      });
+      continue;
+    }
+    if (/^Flashcard\s*:/i.test(text)) {
+      errors.push("Flashcards must use 'Flashcard: Front => Back' on one line.");
       continue;
     }
 
@@ -305,6 +370,8 @@ export async function parseCourseDocx(file: File): Promise<CourseImportParseResu
     const block = markdownBlock(element);
     if (block) modules[currentLessonIndex].content += `${modules[currentLessonIndex].content ? "\n\n" : ""}${block}`;
   }
+
+  if (activeReveal) errors.push(`Reveal "${activeReveal.title}" is missing an "End reveal" line.`);
 
   modules.forEach((module, index) => {
     if (module.parentIndex !== null && !module.content.trim()) {

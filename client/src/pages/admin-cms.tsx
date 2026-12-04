@@ -23,8 +23,10 @@ import { Activity, Archive, BarChart3, BookOpen, CalendarDays, ClipboardList, Cl
 import { isInitialEmptyQuizQuestion, parseQuizCsv, type QuizCsvPreview } from "@/lib/quiz-csv";
 import { parseCourseDocx, type CourseImportParseResult } from "@/lib/docx-course-import";
 import type { CourseImportPayload } from "@shared/course-import";
+import type { LessonContentBlock } from "@shared/lesson-content";
 import { formatDateTimeForZone, localDateTimeToUtc } from "@shared/event-utils";
 import { getModuleDisplayLabel } from "@shared/module-utils";
+import { LessonContentBlockEditor } from "@/components/course/lesson-content-blocks";
 
 type Section = "overview" | "courses" | "modules" | "quizzes" | "events" | "cbt" | "users" | "enrollments" | "progress" | "analytics" | "announcements" | "payments" | "partnerships";
 
@@ -58,7 +60,7 @@ interface PersistedCmsDraft {
   selectedCourseId: string;
   courseDraft: { title: string; description: string; enrollmentMode: string; instructorId: string; thumbnail: string; isPublished: boolean };
   newCourseDraft: { title: string; description: string; enrollmentMode: string; instructorId: string; thumbnail: string; isPublished: boolean };
-  moduleDraft: { title: string; order: string; content: string; duration: string; parentModuleId: string; prerequisiteModuleId: string; videoUrls?: string[]; videoUrl?: string; imageUrl: string };
+  moduleDraft: { title: string; order: string; content: string; contentBlocks?: LessonContentBlock[]; duration: string; parentModuleId: string; prerequisiteModuleId: string; videoUrls?: string[]; videoUrl?: string; imageUrl: string };
   editingModuleId: string | null;
   quizDraft: QuizDraft;
   editingQuizId: string | null;
@@ -127,6 +129,16 @@ interface ManualPaymentSubmission {
   reviewed_at: string | null;
   created_at: string;
   user: { full_name: string; email: string } | null;
+}
+
+interface SchoolCouponRecord {
+  id: string;
+  code: string;
+  discount_percent: number;
+  max_uses: number | null;
+  expires_at: string | null;
+  is_active: boolean;
+  usage: { reserved: number; redeemed: number };
 }
 
 interface CbtQuestionRecord {
@@ -232,7 +244,7 @@ export default function AdminCms() {
   const [selectedCourseId, setSelectedCourseId] = useState("");
   const [courseDraft, setCourseDraft] = useState({ title: "", description: "", enrollmentMode: "self", instructorId: "", thumbnail: "", isPublished: false });
   const [newCourseDraft, setNewCourseDraft] = useState({ title: "", description: "", enrollmentMode: "self", instructorId: "", thumbnail: "", isPublished: false });
-  const [moduleDraft, setModuleDraft] = useState({ title: "", order: "1", content: "", duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "" });
+  const [moduleDraft, setModuleDraft] = useState({ title: "", order: "1", content: "", contentBlocks: [] as LessonContentBlock[], duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "" });
   const [editingModuleId, setEditingModuleId] = useState<string | null>(null);
   const [quizDraft, setQuizDraft] = useState<QuizDraft>({ moduleId: "", title: "", passScore: "70", questions: [createEmptyQuizQuestion()] });
   const [editingQuizId, setEditingQuizId] = useState<string | null>(null);
@@ -242,6 +254,7 @@ export default function AdminCms() {
   const [createdInstructor, setCreatedInstructor] = useState<{ fullName: string; email: string; temporaryPassword: string } | null>(null);
   const [announcementDraft, setAnnouncementDraft] = useState({ title: "", message: "" });
   const [paymentReviewNotes, setPaymentReviewNotes] = useState<Record<string, string>>({});
+  const [schoolCouponDraft, setSchoolCouponDraft] = useState({ code: "", discountPercent: "60", maxUses: "", expiresAt: "" });
   const [readPartnershipIds, setReadPartnershipIds] = useState<string[]>([]);
   const [courseImportFile, setCourseImportFile] = useState<File | null>(null);
   const [courseImportResult, setCourseImportResult] = useState<CourseImportParseResult | null>(null);
@@ -438,6 +451,11 @@ export default function AdminCms() {
     enabled: canReviewPayments(user?.role) && section === "payments",
   });
 
+  const schoolCoupons = useQuery<SchoolCouponRecord[]>({
+    queryKey: ["/api/admin/school-coupons"],
+    enabled: canReviewPayments(user?.role) && section === "payments",
+  });
+
   const invalidate = (key: string[]) => queryClient.invalidateQueries({ queryKey: key });
 
   const reviewManualPayment = useMutation({
@@ -457,6 +475,28 @@ export default function AdminCms() {
       });
     },
     onError: (error: Error) => toast({ title: "Could not review transfer", description: error.message, variant: "destructive" }),
+  });
+
+  const createSchoolCoupon = useMutation({
+    mutationFn: () => apiRequest("POST", "/api/admin/school-coupons", {
+      code: schoolCouponDraft.code,
+      discountPercent: Number(schoolCouponDraft.discountPercent),
+      maxUses: schoolCouponDraft.maxUses.trim() ? Number(schoolCouponDraft.maxUses) : null,
+      expiresAt: schoolCouponDraft.expiresAt ? new Date(schoolCouponDraft.expiresAt).toISOString() : null,
+    }),
+    onSuccess: async () => {
+      await invalidate(["/api/admin/school-coupons"]);
+      setSchoolCouponDraft({ code: "", discountPercent: "60", maxUses: "", expiresAt: "" });
+      toast({ title: "School coupon created" });
+    },
+    onError: (error: Error) => toast({ title: "Could not create school coupon", description: error.message, variant: "destructive" }),
+  });
+
+  const updateSchoolCoupon = useMutation({
+    mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
+      apiRequest("PATCH", `/api/admin/school-coupons/${id}`, { isActive }),
+    onSuccess: () => invalidate(["/api/admin/school-coupons"]),
+    onError: (error: Error) => toast({ title: "Could not update school coupon", description: error.message, variant: "destructive" }),
   });
 
   const saveCourse = useMutation({
@@ -515,7 +555,7 @@ export default function AdminCms() {
         thumbnail: course.thumbnail || "",
         isPublished: !!course.isPublished,
       });
-      setModuleDraft({ title: "", order: "1", content: "", duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "" });
+      setModuleDraft({ title: "", order: "1", content: "", contentBlocks: [], duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "" });
       setEditingModuleId(null);
       setQuizDraft({ moduleId: "", title: "", passScore: "70", questions: [createEmptyQuizQuestion()] });
       setEditingQuizId(null);
@@ -587,6 +627,7 @@ export default function AdminCms() {
         duration: Number(moduleDraft.duration),
         parentModuleId: moduleDraft.parentModuleId || null,
         prerequisiteModuleId: moduleDraft.prerequisiteModuleId || null,
+        contentBlocks: moduleDraft.contentBlocks,
         videoUrls: moduleDraft.videoUrls.map((videoUrl) => videoUrl.trim()).filter(Boolean),
         videoUrl: moduleDraft.videoUrls.map((videoUrl) => videoUrl.trim()).find(Boolean) || null,
         imageUrl: moduleDraft.imageUrl || null,
@@ -595,10 +636,24 @@ export default function AdminCms() {
     onSuccess: () => {
       invalidate(["/api/modules/course", selectedCourseId]);
       setEditingModuleId(null);
-      setModuleDraft({ title: "", order: "1", content: "", duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "" });
+      setModuleDraft({ title: "", order: "1", content: "", contentBlocks: [], duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "" });
       toast({ title: editingModuleId ? "Module saved" : "Module created" });
     },
     onError: (error: Error) => toast({ title: "Could not save module", description: error.message, variant: "destructive" }),
+  });
+
+  const deleteModule = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/admin/modules/${id}?userId=${adminId}`),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["/api/modules/course", selectedCourseId] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/admin/quizzes", adminId] }),
+      ]);
+      setEditingModuleId(null);
+      setQuizDraft((draft) => ({ ...draft, moduleId: "" }));
+      toast({ title: "Module deleted", description: "Its lessons, quizzes, and learner progress were also removed." });
+    },
+    onError: (error: Error) => toast({ title: "Could not delete module", description: error.message, variant: "destructive" }),
   });
 
   const saveQuiz = useMutation({
@@ -714,7 +769,7 @@ export default function AdminCms() {
   const chooseCourse = (id: string) => {
     setSelectedCourseId(id);
     setEditingModuleId(null);
-    setModuleDraft({ title: "", order: "1", content: "", duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "" });
+    setModuleDraft({ title: "", order: "1", content: "", contentBlocks: [], duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "" });
     setQuizDraft((draft) => ({ ...draft, moduleId: "" }));
     const course = courses.data?.find((item) => item.id === id);
     if (course) {
@@ -965,7 +1020,9 @@ export default function AdminCms() {
               editingModuleId={editingModuleId}
               setEditingModuleId={setEditingModuleId}
               onSave={() => saveModule.mutate()}
+              onDelete={(id: string) => deleteModule.mutate(id)}
               pending={saveModule.isPending}
+              pendingDelete={deleteModule.isPending}
             />
           )}
 
@@ -1130,6 +1187,101 @@ export default function AdminCms() {
                   </CardContent>
                 </Card>
               ))}
+
+              <Card>
+                <CardHeader>
+                  <CardTitle>School coupons</CardTitle>
+                  <CardDescription>
+                    Coupons discount the selected school plan only; student add-on blocks remain full price. Codes may offer up to 100% off the plan and can be reused on later invoices until their usage limit or expiry.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-5">
+                  <form
+                    className="grid gap-3 md:grid-cols-2"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      createSchoolCoupon.mutate();
+                    }}
+                  >
+                    <div className="space-y-2">
+                      <Label htmlFor="school-coupon-new-code">Coupon code</Label>
+                      <Input
+                        id="school-coupon-new-code"
+                        value={schoolCouponDraft.code}
+                        maxLength={32}
+                        onChange={(event) => setSchoolCouponDraft((draft) => ({ ...draft, code: event.target.value.toUpperCase() }))}
+                        placeholder="SCHOOL60"
+                        required
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="school-coupon-discount">Plan discount</Label>
+                      <select
+                        id="school-coupon-discount"
+                        className="h-10 w-full rounded-md border bg-background px-3 text-sm"
+                        value={schoolCouponDraft.discountPercent}
+                        onChange={(event) => setSchoolCouponDraft((draft) => ({ ...draft, discountPercent: event.target.value }))}
+                      >
+                        <option value="60">60% off base plan</option>
+                        <option value="100">100% off base plan</option>
+                      </select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="school-coupon-max-uses">Maximum uses (blank means unlimited)</Label>
+                      <Input
+                        id="school-coupon-max-uses"
+                        type="number"
+                        min="1"
+                        max="1000000"
+                        step="1"
+                        value={schoolCouponDraft.maxUses}
+                        onChange={(event) => setSchoolCouponDraft((draft) => ({ ...draft, maxUses: event.target.value }))}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="school-coupon-expires">Expiry (optional)</Label>
+                      <Input
+                        id="school-coupon-expires"
+                        type="datetime-local"
+                        value={schoolCouponDraft.expiresAt}
+                        onChange={(event) => setSchoolCouponDraft((draft) => ({ ...draft, expiresAt: event.target.value }))}
+                      />
+                    </div>
+                    <div className="md:col-span-2">
+                      <Button type="submit" disabled={createSchoolCoupon.isPending || !schoolCouponDraft.code.trim()}>
+                        {createSchoolCoupon.isPending ? "Creating…" : "Create school coupon"}
+                      </Button>
+                    </div>
+                  </form>
+
+                  {schoolCoupons.isPending && <p className="text-sm text-muted-foreground">Loading school coupons…</p>}
+                  {schoolCoupons.isError && <p className="text-sm text-destructive">Could not load school coupons.</p>}
+                  {schoolCoupons.data?.length === 0 && (
+                    <p className="text-sm text-muted-foreground">No school coupons have been created.</p>
+                  )}
+                  {schoolCoupons.data?.map((coupon) => (
+                    <div key={coupon.id} className="flex flex-col gap-3 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="text-sm">
+                        <p className="font-semibold">{coupon.code} · {coupon.discount_percent}% off base plan</p>
+                        <p className="text-muted-foreground">
+                          {coupon.usage.redeemed} redeemed · {coupon.usage.reserved} pending
+                          {coupon.max_uses !== null ? ` · ${coupon.max_uses} maximum uses` : " · unlimited uses"}
+                          {coupon.expires_at ? ` · expires ${new Date(coupon.expires_at).toLocaleDateString("en-NG")}` : ""}
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={coupon.is_active ? "outline" : "default"}
+                        disabled={updateSchoolCoupon.isPending}
+                        onClick={() => updateSchoolCoupon.mutate({ id: coupon.id, isActive: !coupon.is_active })}
+                      >
+                        {coupon.is_active ? "Deactivate" : "Activate"}
+                      </Button>
+                    </div>
+                  ))}
+                </CardContent>
+              </Card>
             </div>
           )}
 
@@ -1262,6 +1414,7 @@ function CourseImportPanel({
           <p className="mt-2">Start with the course title as Heading 1 or <strong># Course title</strong>, then a paragraph starting with <strong>Description:</strong>. Introductory text before the title is ignored.</p>
           <p className="mt-1">Use Heading 2 or <strong>## Module 1: Title</strong> and Heading 3 or <strong>### Lesson 1: Title</strong>. One module is enough; each module needs at least one lesson.</p>
           <p className="mt-1">Under each lesson, add explanation paragraphs and formatted lists. Place <strong>Image: https://...</strong> lines wherever an image should appear in that explanation. Add <strong>Video: https://youtube.com/...</strong> on its own line for each video.</p>
+          <p className="mt-1">Add a reveal block with <strong>Reveal: Prompt</strong>, its explanation paragraphs, then <strong>End reveal</strong>. Add a card on one line as <strong>Flashcard: Front =&gt; Back</strong>.</p>
           <p className="mt-1">Blank lines are okay. Replace all bracketed placeholders; Markdown bold such as <strong>**important**</strong> is supported.</p>
           <p className="mt-1 text-muted-foreground">Embedded images, audio, quizzes, and non-YouTube videos are not supported. Add quizzes separately with the existing quiz importer.</p>
         </div>
@@ -1313,6 +1466,11 @@ function CourseImportPanel({
                         <div key={`${lesson.title}-${lessonIndex}`}>
                           <p className="text-sm font-medium">Lesson {lesson.order}: {lesson.title}</p>
                           <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-2 text-xs text-muted-foreground">{lesson.content}</pre>
+                          {!!lesson.contentBlocks?.length && (
+                            <p className="mt-1 text-xs text-primary">
+                              Interactive blocks: {lesson.contentBlocks.filter((block) => block.type === "reveal").length} reveal · {lesson.contentBlocks.filter((block) => block.type === "flashcard").length} flashcards
+                            </p>
+                          )}
                           {lesson.videoUrls.length > 0 && (
                             <p className="mt-1 text-xs text-muted-foreground">Videos: {lesson.videoUrls.join(", ")}</p>
                           )}
@@ -1343,11 +1501,22 @@ function CourseImportPanel({
   );
 }
 
-function ModulePanel({ courses, selectedCourseId, chooseCourse, onPreview, modules, draft, setDraft, editingModuleId, setEditingModuleId, onSave, pending }: any) {
+function ModulePanel({ courses, selectedCourseId, chooseCourse, onPreview, modules, draft, setDraft, editingModuleId, setEditingModuleId, onSave, onDelete, pending, pendingDelete }: any) {
   const courseModules = modules.filter((module: Module) => module.courseId === selectedCourseId);
   const topLevelModules = courseModules.filter((module: Module) => !module.parentModuleId);
   const childModules = (parentId: string) => courseModules.filter((module: Module) => module.parentModuleId === parentId);
   const selectedCourse = courses.find((course: Course) => course.id === selectedCourseId);
+  const confirmDelete = (module: Module) => {
+    const hasLessons = childModules(module.id).length > 0;
+    const removesParent = !!module.parentModuleId
+      && !courseModules.some((candidate: Module) => candidate.parentModuleId === module.parentModuleId && candidate.id !== module.id);
+    const description = hasLessons
+      ? "This also deletes its lessons, quizzes, and learner progress."
+      : removesParent
+        ? "This is its module's final lesson, so the empty parent module will also be deleted, along with quizzes and progress."
+        : "This also deletes its quiz and learner progress.";
+    if (window.confirm(`Delete "${module.title}"? ${description} This cannot be undone.`)) onDelete(module.id);
+  };
 
   return (
     <div className="space-y-6">
@@ -1379,6 +1548,10 @@ function ModulePanel({ courses, selectedCourseId, chooseCourse, onPreview, modul
           <Field label="Content">
             <QuizMarkdownEditor value={draft.content} onChange={(content) => setDraft({ ...draft, content })} placeholder="Write the lesson. Paste lists or LaTeX equations here." minHeight="min-h-56" enableImageInsert />
           </Field>
+          <LessonContentBlockEditor
+            value={draft.contentBlocks}
+            onChange={(contentBlocks) => setDraft({ ...draft, contentBlocks })}
+          />
           <div className="-mt-2 space-y-2">
             <p className="text-sm text-muted-foreground">Preview the English narration using voices available in your browser. The student audio player reads the saved lesson text.</p>
             <LessonSpeechControls source={draft.content} />
@@ -1505,19 +1678,25 @@ function ModulePanel({ courses, selectedCourseId, chooseCourse, onPreview, modul
                       <p className="font-medium">{module.order}. {module.title}</p>
                       <p className="text-xs text-muted-foreground">{module.duration} minutes{(module.videoUrls?.length || module.videoUrl) ? ` · ${module.videoUrls?.length || 1} video${(module.videoUrls?.length || 1) === 1 ? "" : "s"}` : ""}</p>
                     </div>
-                    <Button variant="outline" size="sm" onClick={() => {
-                      setEditingModuleId(module.id);
-                      setDraft({
-                        title: module.title,
-                        order: String(module.order),
-                        content: module.content,
-                        duration: String(module.duration),
-                        parentModuleId: module.parentModuleId || "",
-                        prerequisiteModuleId: module.prerequisiteModuleId || "",
-                        videoUrls: module.videoUrls?.length ? module.videoUrls : module.videoUrl ? [module.videoUrl] : [""],
-                        imageUrl: module.imageUrl || "",
-                      });
-                    }}>Edit</Button>
+                    <div className="flex gap-2">
+                      <Button variant="outline" size="sm" onClick={() => {
+                        setEditingModuleId(module.id);
+                        setDraft({
+                          title: module.title,
+                          order: String(module.order),
+                          content: module.content,
+                          contentBlocks: module.contentBlocks ?? [],
+                          duration: String(module.duration),
+                          parentModuleId: module.parentModuleId || "",
+                          prerequisiteModuleId: module.prerequisiteModuleId || "",
+                          videoUrls: module.videoUrls?.length ? module.videoUrls : module.videoUrl ? [module.videoUrl] : [""],
+                          imageUrl: module.imageUrl || "",
+                        });
+                      }}>Edit</Button>
+                      <Button variant="ghost" size="sm" disabled={pendingDelete} onClick={() => confirmDelete(module)}>
+                        <Trash2 className="mr-1 h-4 w-4" />Delete
+                      </Button>
+                    </div>
                   </div>
                   {childModules(module.id).length > 0 && (
                     <div className="ml-5 mt-3 space-y-2 border-l pl-4">
@@ -1527,19 +1706,25 @@ function ModulePanel({ courses, selectedCourseId, chooseCourse, onPreview, modul
                             <p className="text-sm font-medium">{child.order}. {child.title}</p>
                             <p className="text-xs text-muted-foreground">{child.duration} minutes{child.prerequisiteModuleId ? " · prerequisite set" : ""}</p>
                           </div>
-                          <Button variant="ghost" size="sm" onClick={() => {
-                            setEditingModuleId(child.id);
-                            setDraft({
-                              title: child.title,
-                              order: String(child.order),
-                              content: child.content,
-                              duration: String(child.duration),
-                              parentModuleId: child.parentModuleId || "",
-                              prerequisiteModuleId: child.prerequisiteModuleId || "",
-                              videoUrls: child.videoUrls?.length ? child.videoUrls : child.videoUrl ? [child.videoUrl] : [""],
-                              imageUrl: child.imageUrl || "",
-                            });
-                          }}>Edit</Button>
+                          <div className="flex gap-2">
+                            <Button variant="ghost" size="sm" onClick={() => {
+                              setEditingModuleId(child.id);
+                              setDraft({
+                                title: child.title,
+                                order: String(child.order),
+                                content: child.content,
+                                contentBlocks: child.contentBlocks ?? [],
+                                duration: String(child.duration),
+                                parentModuleId: child.parentModuleId || "",
+                                prerequisiteModuleId: child.prerequisiteModuleId || "",
+                                videoUrls: child.videoUrls?.length ? child.videoUrls : child.videoUrl ? [child.videoUrl] : [""],
+                                imageUrl: child.imageUrl || "",
+                              });
+                            }}>Edit</Button>
+                            <Button variant="ghost" size="sm" disabled={pendingDelete} onClick={() => confirmDelete(child)}>
+                              <Trash2 className="mr-1 h-4 w-4" />Delete
+                            </Button>
+                          </div>
                         </div>
                       ))}
                     </div>

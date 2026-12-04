@@ -3,6 +3,8 @@ import { pgTable, text, varchar, boolean, integer, timestamp, jsonb } from "driz
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { isNigerianLga, isNigerianState } from "./nigeria-locations.js";
+import type { SchoolPlanId } from "./school-plans.js";
+import { lessonContentBlocksSchema, type LessonContentBlock } from "./lesson-content.js";
 
 // Users table
 export const users = pgTable("users", {
@@ -104,6 +106,7 @@ export const modules = pgTable("modules", {
   title: text("title").notNull(),
   order: integer("order").notNull(),
   content: text("content").notNull(),
+  contentBlocks: jsonb("content_blocks").$type<LessonContentBlock[] | null>(),
   videoUrl: text("video_url"),
   videoUrls: text("video_urls").array().notNull().default(sql`'{}'::text[]`),
   imageUrl: text("image_url"),
@@ -137,6 +140,7 @@ export const insertModuleSchema = createInsertSchema(modules)
   .extend({
     imageUrl: httpImageUrlSchema.nullable().optional(),
     videoUrls: z.array(youtubeVideoUrlSchema).optional(),
+    contentBlocks: lessonContentBlocksSchema.nullable().optional(),
   });
 export type InsertModule = z.infer<typeof insertModuleSchema>;
 export type Module = typeof modules.$inferSelect;
@@ -541,6 +545,147 @@ export const schools = pgTable("schools", {
 });
 
 export type School = typeof schools.$inferSelect;
+
+export const schoolCoupons = pgTable("school_coupons", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  code: text("code").notNull().unique(),
+  discountPercent: integer("discount_percent").notNull(),
+  maxUses: integer("max_uses"),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  isActive: boolean("is_active").notNull().default(true),
+  createdBy: varchar("created_by").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const schoolBillingInvoices = pgTable("school_billing_invoices", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  schoolId: varchar("school_id").notNull(),
+  payerId: varchar("payer_id").notNull(),
+  plan: text("plan").notNull(),
+  studentAddonBlocks: integer("student_addon_blocks").notNull().default(0),
+  baseAmount: integer("base_amount").notNull(),
+  addonAmount: integer("addon_amount").notNull(),
+  discountPercent: integer("discount_percent").notNull().default(0),
+  discountAmount: integer("discount_amount").notNull().default(0),
+  totalAmount: integer("total_amount").notNull(),
+  currency: text("currency").notNull().default("NGN"),
+  couponId: varchar("coupon_id"),
+  status: text("status").notNull().default("pending"),
+  providerRef: text("provider_ref").unique(),
+  authorizationUrl: text("authorization_url"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  paidAt: timestamp("paid_at", { withTimezone: true }),
+  termStartsAt: timestamp("term_starts_at", { withTimezone: true }),
+  termEndsAt: timestamp("term_ends_at", { withTimezone: true }),
+  refundedAt: timestamp("refunded_at", { withTimezone: true }),
+});
+
+export const schoolCouponRedemptions = pgTable("school_coupon_redemptions", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  couponId: varchar("coupon_id").notNull(),
+  invoiceId: varchar("invoice_id").notNull().unique(),
+  schoolId: varchar("school_id").notNull(),
+  status: text("status").notNull().default("reserved"),
+  reservedAt: timestamp("reserved_at", { withTimezone: true }).notNull().defaultNow(),
+  redeemedAt: timestamp("redeemed_at", { withTimezone: true }),
+  releasedAt: timestamp("released_at", { withTimezone: true }),
+});
+
+export const schoolPartnershipEntitlements = pgTable("school_partnership_entitlements", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  schoolId: varchar("school_id").notNull(),
+  invoiceId: varchar("invoice_id"),
+  plan: text("plan").notNull(),
+  status: text("status").notNull().default("active"),
+  startsAt: timestamp("starts_at", { withTimezone: true }).notNull(),
+  endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+  studentAddonBlocks: integer("student_addon_blocks").notNull().default(0),
+  grantedBy: varchar("granted_by").notNull(),
+  grantReason: text("grant_reason").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  revokedBy: varchar("revoked_by"),
+  revocationReason: text("revocation_reason"),
+});
+
+export interface SchoolPartnershipEntitlement {
+  id: string;
+  schoolId: string;
+  invoiceId?: string | null;
+  plan: SchoolPlanId;
+  status: "active" | "revoked";
+  startsAt: Date;
+  endsAt: Date;
+  studentAddonBlocks: number;
+  grantedBy: string;
+  grantReason: string;
+  createdAt: Date;
+  revokedAt: Date | null;
+  revokedBy: string | null;
+  revocationReason: string | null;
+}
+
+export interface SchoolBillingInvoice {
+  id: string;
+  schoolId: string;
+  payerId: string;
+  plan: SchoolPlanId;
+  studentAddonBlocks: number;
+  baseAmount: number;
+  addonAmount: number;
+  discountPercent: number;
+  discountAmount: number;
+  totalAmount: number;
+  currency: string;
+  couponId: string | null;
+  status: "pending" | "paid" | "failed" | "refunded";
+  providerRef: string | null;
+  authorizationUrl: string | null;
+  createdAt: Date;
+  expiresAt: Date;
+  paidAt: Date | null;
+  termStartsAt: Date | null;
+  termEndsAt: Date | null;
+  refundedAt: Date | null;
+}
+
+export interface SchoolCoupon {
+  id: string;
+  code: string;
+  discountPercent: number;
+  maxUses: number | null;
+  expiresAt: Date | null;
+  isActive: boolean;
+  createdBy: string;
+  createdAt: Date;
+}
+
+export const schoolSeatAssignments = pgTable("school_seat_assignments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  schoolId: varchar("school_id").notNull(),
+  userId: varchar("user_id").notNull(),
+  role: text("role").notNull(),
+  status: text("status").notNull().default("active"),
+  grantedBy: varchar("granted_by").notNull(),
+  grantedAt: timestamp("granted_at", { withTimezone: true }).notNull().defaultNow(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  revokedBy: varchar("revoked_by"),
+  revocationReason: text("revocation_reason"),
+});
+
+export interface SchoolSeatAssignment {
+  id: string;
+  schoolId: string;
+  userId: string;
+  role: "student" | "teacher";
+  status: "active" | "revoked";
+  grantedBy: string;
+  grantedAt: Date;
+  revokedAt: Date | null;
+  revokedBy: string | null;
+  revocationReason: string | null;
+}
 
 export interface SchoolWorkspace {
   id: string;

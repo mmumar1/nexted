@@ -1,11 +1,11 @@
 # Learnpedia Landing Page Refresh
 
-**Status:** Proposed; no landing-page changes have been implemented.
-**Reference:** [Haaja](https://www.haaja.app/) — use as inspiration for clarity and proof, not as a visual or copy template.
+**Status:** Landing-page refresh implemented. Product screenshots, testimonial permissions, and course catalog availability still need final verification before public launch.
+**Reference:** [Haaja](https://www.haaja.app/), used as inspiration for clarity and proof, not as a visual or copy template.
 
 ## Goal
 
-Make Learnpedia's value immediately understandable and credible. A visitor should quickly see what they can learn, how the product helps, and what to do next.
+Make Learnpedia's value immediately understandable and credible. Learners should quickly see what they can learn and how the product helps; schools should see how Learnpedia supports their teaching and what to do next. Organizations should have a clear partnership path without being presented as users of a product workspace that does not exist yet.
 
 ## What works in the reference
 
@@ -20,26 +20,40 @@ The useful pattern is **specific claim → visible proof → clear next step**. 
 
 ## Learnpedia direction
 
-Pair an aspirational message with a concrete learning outcome. For example:
+Pair an aspirational message with authentic product proof:
 
-> **Learn a topic. Practise it. See your progress.**
+> **Learn Beyond Limits.**
 
-Treat this as a direction for copy, not approved final headline text. Keep the existing Learnpedia identity and tailor the page to its audiences: secondary-school, university, and professional learners.
+The landing page uses this headline with Learnpedia's existing identity and leads with learners across secondary school, university, and professional study. The hero now shows a real lesson screen captured from the Learnpedia staging site. Schools have a separate section explaining their distinct learning space; organizations are presented only as potential partners.
 
-## Proposed page flow
+## Target page flow and implementation status
 
-1. **Hero:** concise value statement, one-sentence explanation, clear account/course call to action, and a real Learnpedia screen showing a lesson with a quiz or progress result.
-2. **Problem and benefit:** connect common learning challenges to structured lessons, practice, and the ability to revisit material.
-3. **Product proof:** use authentic screenshots to show a course, lesson, quiz/CBT practice, and learner progress. Explain each with short, outcome-focused captions.
-4. **Learning journey:** show the simple sequence: choose a course → study a lesson → practise → review progress.
-5. **Learning paths and courses:** retain the secondary, university, and professional routes; make course examples accurate and available.
-6. **Learner feedback:** retain only approved, authentic testimonials and keep attribution appropriate.
-7. **Pricing and FAQ:** explain what the learner subscription includes, the price and billing period, and answers to common questions.
-8. **Final call to action:** give visitors a clear next step without introducing a different promise.
+1. **Hero:** implemented as one static learner value statement with account and learning-path calls to action, alongside an authentic Learnpedia lesson screenshot.
+2. **Problem and benefit:** no standalone problem section was added; the copy stays focused on lessons and practice without claiming unverified learning outcomes.
+3. **Learner product proof:** the hero uses a real lesson screen from the Learnpedia staging course preview. Confirm the capture is suitable for public use and contains no sensitive learner information before launch.
+4. **Learning journey:** implemented as the sequence choose a course → work through a lesson → practise and review.
+5. **School proof section:** the current section explains how school-owned learning is kept distinct without inventing a product screen. Add an authorized staff view with the corresponding student experience when an approved school account is available.
+6. **Organization partnership path:** offer organizations a clear way to discuss a partnership. Do not suggest that organization workspaces, billing, or dashboards are available.
+7. **Learning paths and courses:** the secondary, university, and professional routes remain. Unverified hard-coded course examples were removed.
+8. **Learner feedback:** the existing testimonials are now static cards; permission and attribution still need confirmation.
+9. **Pricing:** existing learner subscription pricing is retained. No FAQ section was added.
+10. **Final calls to action:** learner signup and separate school/organization partnership paths are present.
+
+## School and organization proof direction
+
+The landing page explains the school learning model without displaying a mock dashboard or invented school account. A school staff account with approved demo data is still needed before adding authentic school-product screenshots.
+
+- Make schools visible as a real product audience, not a footnote in learner copy. When an approved school account is available, show the workflow in context: a teacher/admin targets a private resource or course to a class, followed by the learner's school-specific learning view.
+- Prefer real Learnpedia school UI captured with anonymized demo data. The strongest proof should show the actual class assignment or student course experience, not a generic classroom photo or a fabricated dashboard.
+- Use a short caption to explain the value of the visible workflow, such as helping a school share its own learning materials with its own students. Keep this distinct from public Learnpedia courses and individual subscriptions.
+- Give schools a dedicated CTA to explore school partnerships or contact Learnpedia. Link it to the existing school partnership path only after verifying the destination and current form flow.
+- Organizations are currently a partnership-interest path only. A dedicated organization workspace, memberships, billing, or learner entitlements are not implemented. Use a partnership CTA rather than claiming those product capabilities.
+- The School Pro progress/quiz migration must be applied and the flow verified before screenshots or copy present those features as live.
 
 ## Content and trust requirements
 
 - Prefer real Learnpedia product screenshots or carefully labelled demo data over generic stock photos as product proof.
+- Use real, anonymized school-course/class screenshots for the school proof section; do not imply unimplemented organization workspaces.
 - Use only verified claims and currently available functionality. Do not promise learning gains or outcomes without evidence.
 - Do not imply that school reporting, school posts, external exam imports, or Tier 3 private courses are available until implemented and validated.
 - Keep school partnership messaging separate from learner subscription messaging; they are different products and audiences.
@@ -48,14 +62,15 @@ Treat this as a direction for copy, not approved final headline text. Keep the e
 
 ## Implementation checklist
 
-- [ ] Agree final headline, supporting copy, and primary call to action.
-- [ ] Select and approve real screenshots; remove or mask personal and student information.
-- [ ] Verify every course, feature, price, and testimonial shown on the page.
-- [ ] Implement the revised hero and page flow using existing Learnpedia styles and components where appropriate.
-- [ ] Check the page at mobile and desktop widths and verify all navigation and account actions.
-- [ ] Run the project type-check/build and a focused browser review; check image loading and page performance.
+- [x] Implement the static learner hero, responsive learning paths, and authentic learner lesson screenshot.
+- [x] Explain the distinct school learning model without presenting a fabricated school UI.
+- [x] Add school and organization partnership calls to the existing partnership form; its first step lets applicants choose the appropriate path.
+- [x] Remove the testimonial carousel, unverified course cards, generic partner-category marquee, and remote stock photos.
+- [ ] Confirm approval to use the learner screenshot publicly and capture an anonymized school product screenshot when an authorized school account is available.
+- [ ] Confirm testimonial permissions, displayed feature/pricing details, and course availability before public launch.
+- [ ] Run the project type-check/build and review desktop/mobile browser layouts and navigation.
 
-## Not included in this proposal
+## Scope boundaries
 
 - Rebranding or changing Learnpedia's product positioning beyond clarifying the learner value.
 - Copying Haaja's text, visual assets, or exact page design.

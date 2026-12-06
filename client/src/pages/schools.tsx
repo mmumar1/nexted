@@ -33,12 +33,8 @@ interface CreatedSchoolInvitation {
   expiresAt: string;
 }
 
-interface ClassJoinRequestResult {
-  id: string;
-  classId: string;
-  className: string;
-  academicYear: string;
-  status: "pending";
+interface SchoolMemberWithSeat extends SchoolMemberSummary {
+  hasStudentSeat: boolean;
 }
 
 interface SchoolBillingInvoice {
@@ -129,13 +125,15 @@ export default function SchoolsPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [joinCode, setJoinCode] = useState("");
-  const [classJoinCode, setClassJoinCode] = useState("");
-  const [requestedClass, setRequestedClass] = useState<ClassJoinRequestResult | null>(null);
   const [selectedSchoolId, setSelectedSchoolId] = useState(
     () => new URLSearchParams(window.location.search).get("schoolId") ?? "",
   );
   const [schoolPanel, setSchoolPanel] = useState<"overview" | "members" | "invitations" | "billing" | "performance" | "sharing">(
-    () => new URLSearchParams(window.location.search).get("section") === "billing" ? "billing" : "overview",
+    () => {
+      const section = new URLSearchParams(window.location.search).get("section");
+      return section === "billing" || section === "members" || section === "invitations"
+        || section === "performance" || section === "sharing" ? section : "overview";
+    },
   );
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState("student");
@@ -179,7 +177,7 @@ export default function SchoolsPage() {
     refetchInterval: (query) => query.state.data?.invoices.some((invoice) => invoice.status === "pending") ? 15_000 : false,
   });
   const hasActiveSchoolSubscription = !!billing.data?.entitlement;
-  const members = useQuery<SchoolMemberSummary[]>({
+  const members = useQuery<SchoolMemberWithSeat[]>({
     queryKey: ["/api/schools", selectedSchoolId, "members"],
     queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/members`),
     enabled: !!selectedSchoolId && isSchoolAdmin && hasActiveSchoolSubscription,
@@ -236,23 +234,6 @@ export default function SchoolsPage() {
     onError: (error: Error) => toast({ title: "Could not join school", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
-  const requestClassJoin = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/schools/class-join-requests", { code: classJoinCode }),
-    onSuccess: (request: ClassJoinRequestResult) => {
-      setClassJoinCode("");
-      setRequestedClass(request);
-      toast({
-        title: "Class join request sent",
-        description: `Your request to join ${request.className} (${request.academicYear}) is awaiting school-admin approval.`,
-      });
-    },
-    onError: (error: Error) => toast({
-      title: "Could not request class enrollment",
-      description: getSchoolApiErrorMessage(error),
-      variant: "destructive",
-    }),
-  });
-
   const createJoinCode = useMutation({
     mutationFn: () => apiRequest("POST", `/api/schools/${selectedSchoolId}/join-codes`, {}),
     onSuccess: (code: CreatedSchoolJoinCode) => {
@@ -275,10 +256,43 @@ export default function SchoolsPage() {
     onError: (error: Error) => toast({ title: "Could not invite member", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
+  const invalidateSeatData = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["/api/schools", selectedSchoolId, "members"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/schools", selectedSchoolId, "billing"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/schools", selectedSchoolId, "entitlement"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/schools", selectedSchoolId, "learning"] }),
+    ]);
+  };
+
   const removeMember = useMutation({
     mutationFn: (userId: string) => apiRequest("DELETE", `/api/schools/${selectedSchoolId}/members/${userId}`),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/schools", selectedSchoolId, "members"] }),
+    onSuccess: invalidateSeatData,
     onError: (error: Error) => toast({ title: "Could not remove member", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
+  });
+
+  const assignStudentSeat = useMutation({
+    mutationFn: (userId: string) => apiRequest("POST", `/api/schools/${selectedSchoolId}/seats`, {
+      userId,
+      role: "student",
+    }),
+    onSuccess: async () => {
+      await invalidateSeatData();
+      toast({ title: "Student seat assigned", description: "The school seat is now available for class and course enrollment." });
+    },
+    onError: (error: Error) => toast({ title: "Could not assign student seat", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
+  });
+
+  const revokeStudentSeat = useMutation({
+    mutationFn: (userId: string) => apiRequest(
+      "DELETE",
+      `/api/schools/${selectedSchoolId}/seats/student/${userId}`,
+    ),
+    onSuccess: async () => {
+      await invalidateSeatData();
+      toast({ title: "Student seat revoked", description: "Class access is removed and private-course access follows the 28-day grace period." });
+    },
+    onError: (error: Error) => toast({ title: "Could not revoke student seat", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const leaveSchool = useMutation({
@@ -414,36 +428,6 @@ export default function SchoolsPage() {
             <Button disabled={!joinCode.trim() || joinSchool.isPending} onClick={() => joinSchool.mutate()}>
               {joinSchool.isPending ? "Joining…" : "Join school"}
             </Button>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2"><UserPlus className="h-5 w-5" />Request to join a class</CardTitle>
-            <CardDescription>
-              Enter a class request code from your school administrator. You must already be an active student member of that school with an assigned student seat; approval adds you to the class.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3 sm:flex sm:items-start sm:gap-3 sm:space-y-0">
-            <Input
-              aria-label="Class join request code"
-              value={classJoinCode}
-              onChange={(event) => setClassJoinCode(event.currentTarget.value.toUpperCase())}
-              placeholder="Enter class request code"
-              autoComplete="off"
-            />
-            <Button
-              className="shrink-0"
-              disabled={!classJoinCode.trim() || requestClassJoin.isPending}
-              onClick={() => requestClassJoin.mutate()}
-            >
-              {requestClassJoin.isPending ? "Sending request…" : "Request to join class"}
-            </Button>
-            {requestedClass && (
-              <p role="status" className="text-sm text-muted-foreground sm:basis-full">
-                Pending approval for {requestedClass.className} · {requestedClass.academicYear}.
-              </p>
-            )}
           </CardContent>
         </Card>
 
@@ -849,7 +833,9 @@ export default function SchoolsPage() {
                     <Card>
                       <CardHeader>
                         <CardTitle className="flex items-center gap-2"><Users className="h-5 w-5" />School members</CardTitle>
-                        <CardDescription>Membership and school roles are separate from a person’s Learnpedia account role.</CardDescription>
+                        <CardDescription>
+                          Add members and explicitly assign student seats from the school’s paid capacity. Students are never charged; CSV roster uploads do not assign seats.
+                        </CardDescription>
                       </CardHeader>
                       <CardContent className="space-y-3">
                         {members.isLoading ? <p className="text-sm text-muted-foreground">Loading members…</p> : null}
@@ -869,17 +855,48 @@ export default function SchoolsPage() {
                             <div className="min-w-0">
                               <p className="truncate font-medium">{member.fullName}</p>
                               <p className="truncate text-sm text-muted-foreground">{member.email} · {member.role.replace("_", " ")}</p>
+                              {member.role === "student" && (
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                  {member.hasStudentSeat ? "School-funded student seat assigned" : "No student seat assigned"}
+                                </p>
+                              )}
                             </div>
-                            {member.userId !== user?.id && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={removeMember.isPending}
-                                onClick={() => removeMember.mutate(member.userId)}
-                              >
-                                Remove
-                              </Button>
-                            )}
+                            <div className="flex flex-wrap gap-2">
+                              {member.role === "student" && (
+                                member.hasStudentSeat ? (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={revokeStudentSeat.isPending}
+                                    onClick={() => {
+                                      if (!window.confirm(`Revoke ${member.fullName}’s student seat? This removes class access and starts the private-course access grace period.`)) return;
+                                      revokeStudentSeat.mutate(member.userId);
+                                    }}
+                                  >
+                                    {revokeStudentSeat.isPending ? "Revoking…" : "Revoke seat"}
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={assignStudentSeat.isPending}
+                                    onClick={() => assignStudentSeat.mutate(member.userId)}
+                                  >
+                                    {assignStudentSeat.isPending ? "Assigning…" : "Assign student seat"}
+                                  </Button>
+                                )
+                              )}
+                              {member.userId !== user?.id && (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={removeMember.isPending}
+                                  onClick={() => removeMember.mutate(member.userId)}
+                                >
+                                  Remove
+                                </Button>
+                              )}
+                            </div>
                           </div>
                         ))}
                       </CardContent>

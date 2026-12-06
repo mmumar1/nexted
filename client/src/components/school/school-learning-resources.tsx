@@ -323,14 +323,16 @@ export function SchoolLearningResources({ schoolId, isStaff, isSchoolAdmin, staf
                       <p className="font-medium">{schoolClass.name} <span className="text-sm text-muted-foreground">· {schoolClass.academic_year}</span></p>
                       <p className="text-xs text-muted-foreground">{schoolClass.student_ids?.length ?? 0} students · {schoolClass.status}</p>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                       <Button type="button" size="sm" variant="outline" onClick={() => {
                         setEditingClassId(editingClassId === schoolClass.id ? "" : schoolClass.id);
                         setRosterStudentIds(schoolClass.student_ids ?? []);
                         setRosterCsvSummary("");
                         setRosterSearch("");
                       }}>
-                        {editingClassId === schoolClass.id ? "Close roster" : "Add / manage students"}
+                        {editingClassId === schoolClass.id
+                          ? "Close roster"
+                          : isSchoolAdmin ? "Roster, CSV + requests" : "Roster / CSV upload"}
                       </Button>
                       <Button
                         type="button"
@@ -344,8 +346,35 @@ export function SchoolLearningResources({ schoolId, isStaff, isSchoolAdmin, staf
                       >
                         {schoolClass.status === "active" ? "Archive" : "Restore"}
                       </Button>
+                      {isSchoolAdmin && schoolClass.status === "active" && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          disabled={createClassJoinCode.isPending}
+                          onClick={() => createClassJoinCode.mutate(schoolClass.id)}
+                        >
+                          {createClassJoinCode.isPending ? "Creating code…" : "Create class request code"}
+                        </Button>
+                      )}
                     </div>
                   </div>
+                  {classJoinCodes[schoolClass.id] && (
+                    <div className="mt-3 flex flex-wrap items-center gap-2 rounded-md bg-muted/40 p-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs text-muted-foreground">Class request code · share privately</p>
+                        <code className="break-all font-mono">{classJoinCodes[schoolClass.id]}</code>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void copyClassJoinCode(classJoinCodes[schoolClass.id])}
+                      >
+                        <Copy className="mr-2 h-4 w-4" />Copy code
+                      </Button>
+                    </div>
+                  )}
                   {editingClassId === schoolClass.id && (
                     <div className="mt-3 space-y-3 border-t pt-3">
                       <p className="text-sm text-muted-foreground">
@@ -419,30 +448,8 @@ export function SchoolLearningResources({ schoolId, isStaff, isSchoolAdmin, staf
                         <section className="space-y-3 rounded-md border-t pt-3">
                           <div>
                             <h4 className="font-medium">Student join requests</h4>
-                            <p className="text-sm text-muted-foreground">Share a class request code with eligible students. Requests need school-admin approval.</p>
+                            <p className="text-sm text-muted-foreground">Students can request this class from School learning or use a class request code. Requests need school-admin approval.</p>
                           </div>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={createClassJoinCode.isPending}
-                            onClick={() => createClassJoinCode.mutate(schoolClass.id)}
-                          >
-                            {createClassJoinCode.isPending ? "Creating code…" : "Create / replace request code"}
-                          </Button>
-                          {classJoinCodes[schoolClass.id] && (
-                            <div className="flex flex-wrap items-center gap-2">
-                              <code className="rounded bg-muted px-2 py-1 font-mono">{classJoinCodes[schoolClass.id]}</code>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                onClick={() => void copyClassJoinCode(classJoinCodes[schoolClass.id])}
-                              >
-                                <Copy className="mr-2 h-4 w-4" />Copy code
-                              </Button>
-                            </div>
-                          )}
                           {joinRequests.isLoading && <p className="text-sm text-muted-foreground">Loading pending requests…</p>}
                           {joinRequests.isError && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(joinRequests.error)}</p>}
                           {!joinRequests.isLoading && !joinRequests.isError && !joinRequests.data?.length && (

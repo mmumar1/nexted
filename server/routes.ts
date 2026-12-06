@@ -753,6 +753,108 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.get("/api/schools/:schoolId/learning/class-options", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    const schoolId = schoolIdSchema.safeParse(req.params.schoolId);
+    if (!schoolId.success) return res.status(400).json({ error: "Invalid school ID" });
+
+    try {
+      const membership = await storage.getSchoolMembership(schoolId.data, requester.id);
+      if (!membership || membership.role !== "student") {
+        return res.status(403).json({ error: "An active student school membership is required" });
+      }
+      if (!(await storage.getActiveSchoolEntitlement(schoolId.data))) {
+        return res.status(403).json({ error: "An active school subscription is required" });
+      }
+
+      const client = createSupabaseAdminClient();
+      const { data: school, error: schoolError } = await client
+        .from("schools")
+        .select("status")
+        .eq("id", schoolId.data)
+        .maybeSingle();
+      if (schoolError) throw new Error(schoolError.message);
+      if (!school || school.status !== "active") {
+        return res.status(403).json({ error: "This school workspace is not active" });
+      }
+
+      const [{ data: classes, error: classesError }, seats] = await Promise.all([
+        client.from("school_classes")
+          .select("id,name,academic_year")
+          .eq("school_id", schoolId.data)
+          .eq("status", "active")
+          .order("academic_year", { ascending: false })
+          .order("name", { ascending: true }),
+        storage.getSchoolSeatAssignments(schoolId.data),
+      ]);
+      if (classesError) throw new Error(classesError.message);
+      const classIds = (classes ?? []).map((schoolClass) => schoolClass.id);
+      const [memberships, requests] = classIds.length
+        ? await Promise.all([
+          client.from("school_class_memberships")
+            .select("class_id")
+            .eq("student_id", requester.id)
+            .eq("status", "active")
+            .in("class_id", classIds),
+          client.from("school_class_join_requests")
+            .select("class_id")
+            .eq("student_id", requester.id)
+            .eq("status", "pending")
+            .in("class_id", classIds),
+        ])
+        : [{ data: [], error: null }, { data: [], error: null }];
+      if (memberships.error) throw new Error(memberships.error.message);
+      if (requests.error) throw new Error(requests.error.message);
+      const joinedClassIds = new Set((memberships.data ?? []).map((row) => row.class_id));
+      const pendingClassIds = new Set((requests.data ?? []).map((row) => row.class_id));
+      const activeStudentSeat = seats.some(
+        (seat) => seat.userId === requester.id && seat.role === "student",
+      );
+      return res.json({
+        hasActiveStudentSeat: activeStudentSeat,
+        classes: (classes ?? []).map((schoolClass) => ({
+          ...schoolClass,
+          membershipStatus: joinedClassIds.has(schoolClass.id)
+            ? "joined"
+            : pendingClassIds.has(schoolClass.id) ? "pending" : "available",
+        })),
+      });
+    } catch (error) {
+      console.error("Could not load student class options:", error);
+      return res.status(500).json({ error: "Could not load available school classes" });
+    }
+  });
+
+  app.post("/api/schools/:schoolId/learning/classes/:classId/join-requests", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    const schoolId = schoolIdSchema.safeParse(req.params.schoolId);
+    const classId = z.string().uuid().safeParse(req.params.classId);
+    if (!schoolId.success || !classId.success) {
+      return res.status(400).json({ error: "Invalid school or class ID" });
+    }
+
+    try {
+      const { data, error } = await createSupabaseAdminClient().rpc("request_school_class_join_by_id", {
+        p_school_id: schoolId.data,
+        p_class_id: classId.data,
+        p_student_id: requester.id,
+      });
+      if (error) {
+        if (/already pending|already in this class|duplicate key/i.test(error.message)) return res.status(409).json({ error: error.message });
+        if (/active school class not found|school not found or active/i.test(error.message)) return res.status(404).json({ error: error.message });
+        if (/student membership|student seat/i.test(error.message)) return res.status(409).json({ error: error.message });
+        if (/school subscription|required|student account/i.test(error.message)) return res.status(403).json({ error: error.message });
+        throw new Error(error.message);
+      }
+      return res.status(201).json(data);
+    } catch (error) {
+      console.error("Could not request class enrollment by class ID:", error);
+      return res.status(500).json({ error: "Could not request class enrollment" });
+    }
+  });
+
   app.post("/api/schools/:schoolId/learning/classes", async (req, res) => {
     const requester = await requireAuthenticatedProfile(req, res);
     if (!requester) return;
@@ -2151,7 +2253,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
     if (!(await requireSchoolAdmin(req.params.schoolId, requester.id, res))) return;
     if (!(await requireActiveSchoolEntitlement(req.params.schoolId, res))) return;
     try {
-      return res.json(await storage.getSchoolMembers(req.params.schoolId));
+      const [members, seats] = await Promise.all([
+        storage.getSchoolMembers(req.params.schoolId),
+        storage.getSchoolSeatAssignments(req.params.schoolId),
+      ]);
+      const assignedStudentIds = new Set(
+        seats.filter((seat) => seat.role === "student").map((seat) => seat.userId),
+      );
+      return res.json(members.map((member) => ({
+        ...member,
+        hasStudentSeat: member.role === "student" && assignedStudentIds.has(member.userId),
+      })));
     } catch (error) {
       console.error("Could not load school members:", error);
       return res.status(500).json({ error: "Could not load school members" });

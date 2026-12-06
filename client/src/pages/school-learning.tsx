@@ -25,7 +25,10 @@ import { getSchoolAccessIssue, getSchoolApiErrorMessage } from "@/lib/school-err
 import { apiRequest } from "@/lib/queryClient";
 import { lessonContentForSpeech, type LessonContentBlock } from "@shared/lesson-content";
 import type { CourseImportPayload } from "@shared/course-import";
-import type { SchoolClass } from "@shared/school-classes";
+import {
+  parseSchoolClassRosterCsv,
+  type SchoolClass,
+} from "@shared/school-classes";
 import type { SchoolWorkspace } from "@shared/schema";
 import type {
   SchoolPrivateCourseLessonProgress,
@@ -42,6 +45,26 @@ import type {
 interface EligibleStudent {
   userId: string;
   fullName: string;
+  email: string;
+}
+
+interface StudentClassOption {
+  id: string;
+  name: string;
+  academic_year: string;
+  membershipStatus: "available" | "pending" | "joined";
+}
+
+interface StudentClassOptions {
+  hasActiveStudentSeat: boolean;
+  classes: StudentClassOption[];
+}
+
+interface ClassJoinRequestResult {
+  classId: string;
+  className: string;
+  academicYear: string;
+  status: "pending";
 }
 
 interface DraftLesson {
@@ -121,13 +144,15 @@ export default function SchoolLearningPage() {
   const [selectedSchoolId, setSelectedSchoolId] = useState(() => new URLSearchParams(window.location.search).get("schoolId") ?? "");
   const [selectedCourseId, setSelectedCourseId] = useState(() => new URLSearchParams(window.location.search).get("courseId") ?? "");
   const [selectedLessonId, setSelectedLessonId] = useState(() => new URLSearchParams(window.location.search).get("lessonId") ?? "");
-  const [activePanel, setActivePanel] = useState<"courses" | "create-course" | "resources">("courses");
+  const [activePanel, setActivePanel] = useState<"courses" | "create-course" | "resources" | "classes">("courses");
   const [courseTitle, setCourseTitle] = useState("");
   const [courseDescription, setCourseDescription] = useState("");
   const [editingCourse, setEditingCourse] = useState(false);
   const [courseEditTitle, setCourseEditTitle] = useState("");
   const [courseEditDescription, setCourseEditDescription] = useState("");
   const [rosterStudentIds, setRosterStudentIds] = useState<string[]>([]);
+  const [rosterSearch, setRosterSearch] = useState("");
+  const [rosterCsvSummary, setRosterCsvSummary] = useState("");
   const [courseClassIds, setCourseClassIds] = useState<string[]>([]);
   const [moduleEditDraft, setModuleEditDraft] = useState<SchoolModuleEditDraft | null>(null);
   const [draftModules, setDraftModules] = useState<DraftModule[]>([createModule()]);
@@ -140,6 +165,8 @@ export default function SchoolLearningPage() {
   });
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
   const [quizResult, setQuizResult] = useState<SchoolPrivateCourseQuizAttemptResult | null>(null);
+  const [studentClassId, setStudentClassId] = useState("");
+  const [classJoinCode, setClassJoinCode] = useState("");
 
   useEffect(() => {
     if (!isAuthenticated) window.location.assign("/login");
@@ -182,6 +209,11 @@ export default function SchoolLearningPage() {
     queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/classes`),
     enabled: !!selectedSchoolId && !!isSchoolStaff && capabilities.isSuccess,
   });
+  const studentClassOptions = useQuery<StudentClassOptions>({
+    queryKey: ["/api/schools", selectedSchoolId, "learning", "class-options"],
+    queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/class-options`),
+    enabled: !!selectedSchoolId && !isSchoolStaff && activePanel === "classes",
+  });
   const courseDetail = useQuery<SchoolCourseDetail>({
     queryKey: ["/api/schools", selectedSchoolId, "learning", "courses", selectedCourseId],
     queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}`),
@@ -209,6 +241,8 @@ export default function SchoolLearningPage() {
     setCourseEditTitle(courseDetail.data.course.title);
     setCourseEditDescription(courseDetail.data.course.description);
     setRosterStudentIds(courseDetail.data.rosterStudentIds ?? []);
+    setRosterSearch("");
+    setRosterCsvSummary("");
     setCourseClassIds(courseDetail.data.classTargetIds ?? []);
   }, [courseDetail.dataUpdatedAt, courseDetail.data]);
 
@@ -224,6 +258,23 @@ export default function SchoolLearningPage() {
   const activeLessonProgress = activeLesson
     ? courseDetail.data?.lessonProgress[activeLesson.id]
     : undefined;
+  const filteredEligibleStudents = useMemo(() => {
+    const search = rosterSearch.trim().toLowerCase();
+    return (eligibleStudents.data ?? []).filter((student) =>
+      !search
+      || student.fullName.toLowerCase().includes(search)
+      || student.email.toLowerCase().includes(search),
+    );
+  }, [eligibleStudents.data, rosterSearch]);
+  const availableStudentClasses = studentClassOptions.data?.classes.filter(
+    (schoolClass) => schoolClass.membershipStatus === "available",
+  ) ?? [];
+  const pendingStudentClasses = studentClassOptions.data?.classes.filter(
+    (schoolClass) => schoolClass.membershipStatus === "pending",
+  ) ?? [];
+  const joinedStudentClasses = studentClassOptions.data?.classes.filter(
+    (schoolClass) => schoolClass.membershipStatus === "joined",
+  ) ?? [];
 
   useEffect(() => {
     const quiz = courseDetail.data?.quizzes.find((item) => item.module_id === activeLesson?.id);
@@ -330,9 +381,51 @@ export default function SchoolLearningPage() {
     ),
     onSuccess: async () => {
       await invalidateSelectedCourse();
-      toast({ title: "Course roster saved", description: "Removed students retain read access for the 28-day grace period." });
+      toast({ title: "Course student assignments saved", description: "Removed students retain read access for the 28-day grace period." });
     },
     onError: (error: Error) => toast({ title: "Could not update course roster", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
+  });
+
+  const requestClassJoin = useMutation({
+    mutationFn: (classId: string) => apiRequest(
+      "POST",
+      `/api/schools/${selectedSchoolId}/learning/classes/${classId}/join-requests`,
+      {},
+    ),
+    onSuccess: async (request: ClassJoinRequestResult) => {
+      setStudentClassId("");
+      await queryClient.invalidateQueries({
+        queryKey: ["/api/schools", selectedSchoolId, "learning", "class-options"],
+      });
+      toast({
+        title: "Class join request sent",
+        description: `Your request to join ${request.className} (${request.academicYear}) is awaiting school-admin approval.`,
+      });
+    },
+    onError: (error: Error) => toast({
+      title: "Could not request class enrollment",
+      description: getSchoolApiErrorMessage(error),
+      variant: "destructive",
+    }),
+  });
+
+  const requestClassJoinByCode = useMutation({
+    mutationFn: () => apiRequest("POST", "/api/schools/class-join-requests", { code: classJoinCode }),
+    onSuccess: async (request: ClassJoinRequestResult) => {
+      setClassJoinCode("");
+      await queryClient.invalidateQueries({
+        queryKey: ["/api/schools", selectedSchoolId, "learning", "class-options"],
+      });
+      toast({
+        title: "Class join request sent",
+        description: `Your request to join ${request.className} (${request.academicYear}) is awaiting school-admin approval.`,
+      });
+    },
+    onError: (error: Error) => toast({
+      title: "Could not request class enrollment",
+      description: getSchoolApiErrorMessage(error),
+      variant: "destructive",
+    }),
   });
 
   const updateClassTargets = useMutation({
@@ -484,9 +577,40 @@ export default function SchoolLearningPage() {
   };
 
   const toggleRosterStudent = (studentId: string) => {
-    setRosterStudentIds((selected) => selected.includes(studentId)
-      ? selected.filter((id) => id !== studentId)
-      : [...selected, studentId]);
+    setRosterStudentIds((selected) => {
+      if (selected.includes(studentId)) return selected.filter((id) => id !== studentId);
+      if (selected.length >= 500) {
+        toast({ title: "Course roster limit reached", description: "A course roster can contain no more than 500 students.", variant: "destructive" });
+        return selected;
+      }
+      return [...selected, studentId];
+    });
+  };
+
+  const importCourseRosterCsv = async (file: File) => {
+    if (file.size > 1_000_000) throw new Error("Roster CSV must be 1 MB or smaller.");
+    const parsed = parseSchoolClassRosterCsv(await file.text());
+    const studentsByEmail = new Map((eligibleStudents.data ?? []).map((student) => [student.email.toLowerCase(), student]));
+    const unmatchedEmails: string[] = [];
+    const matchedIds = parsed.emails
+      .map((email) => {
+        const student = studentsByEmail.get(email);
+        if (!student) unmatchedEmails.push(email);
+        return student?.userId;
+      })
+      .filter((userId): userId is string => !!userId);
+    const nextRosterIds = Array.from(new Set([...rosterStudentIds, ...matchedIds]));
+    if (nextRosterIds.length > 500) {
+      setRosterCsvSummary("A course roster can contain no more than 500 students. Remove some selections before importing this CSV.");
+      return;
+    }
+    setRosterStudentIds(nextRosterIds);
+    setRosterCsvSummary(
+      `${matchedIds.length} eligible student${matchedIds.length === 1 ? "" : "s"} selected; `
+      + `${unmatchedEmails.length} unmatched or ineligible email${unmatchedEmails.length === 1 ? "" : "s"}`
+      + `${unmatchedEmails.length ? ` (${unmatchedEmails.slice(0, 10).join(", ")}${unmatchedEmails.length > 10 ? ", …" : ""})` : ""}; `
+      + `${parsed.invalidRows} invalid row${parsed.invalidRows === 1 ? "" : "s"}. Save the assignments to apply changes.`,
+    );
   };
 
   const editSavedModule = (module: SchoolPrivateCourseModule) => {
@@ -542,8 +666,12 @@ export default function SchoolLearningPage() {
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-sm font-medium text-primary">School learning</p>
-            <h1 className="mt-1 text-3xl font-bold">Private courses</h1>
-            <p className="mt-2 text-muted-foreground">School courses use the same interactive lessons as Learnpedia courses, but remain private to assigned students.</p>
+            <h1 className="mt-1 text-3xl font-bold">{isSchoolStaff ? "Private courses" : "School learning"}</h1>
+            <p className="mt-2 text-muted-foreground">
+              {isSchoolStaff
+                ? "School courses use the same interactive lessons as Learnpedia courses, but remain private to assigned students."
+                : "View your school courses and resources, or request to join an active class."}
+            </p>
           </div>
           <Button asChild variant="outline"><Link href="/schools"><ArrowLeft className="mr-2 h-4 w-4" />My schools</Link></Button>
         </header>
@@ -570,6 +698,8 @@ export default function SchoolLearningPage() {
                   onChange={(event) => {
                     setSelectedSchoolId(event.currentTarget.value);
                     setSelectedCourseId("");
+                    setStudentClassId("");
+                    setClassJoinCode("");
                     setActivePanel("courses");
                   }}
                 >
@@ -595,9 +725,14 @@ export default function SchoolLearningPage() {
                     </>
                   )}
                   {!isSchoolStaff && (
-                    <Button type="button" variant={activePanel === "resources" ? "default" : "outline"} aria-pressed={activePanel === "resources"} onClick={() => setActivePanel("resources")}>
-                      My resources
-                    </Button>
+                    <>
+                      <Button type="button" variant={activePanel === "classes" ? "default" : "outline"} aria-pressed={activePanel === "classes"} onClick={() => setActivePanel("classes")}>
+                        Join a class
+                      </Button>
+                      <Button type="button" variant={activePanel === "resources" ? "default" : "outline"} aria-pressed={activePanel === "resources"} onClick={() => setActivePanel("resources")}>
+                        My resources
+                      </Button>
+                    </>
                   )}
                 </nav>
               </CardContent>
@@ -642,6 +777,99 @@ export default function SchoolLearningPage() {
                 isSchoolAdmin={selectedSchool?.role === "school_admin"}
                 staffAccessReady={!isSchoolStaff || capabilities.isSuccess}
               />
+            )}
+
+            {!isSchoolStaff && activePanel === "classes" && (
+              <Card>
+                <CardHeader>
+                  <CardTitle>Request to join a class</CardTitle>
+                  <CardDescription>
+                    Choose an active class at your school and send a request for administrator approval. School seats are paid for by the school; students are not charged.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  {studentClassOptions.isLoading && <p role="status" className="text-sm text-muted-foreground">Loading available classes…</p>}
+                  {studentClassOptions.isError && (
+                    <div role="alert" className="space-y-2 text-sm text-destructive">
+                      <p>{getSchoolApiErrorMessage(studentClassOptions.error)}</p>
+                      <Button type="button" variant="outline" size="sm" onClick={() => studentClassOptions.refetch()}>Try again</Button>
+                    </div>
+                  )}
+                  {!studentClassOptions.isLoading && !studentClassOptions.isError && studentClassOptions.data && (
+                    <>
+                      {!studentClassOptions.data.hasActiveStudentSeat && (
+                        <p role="status" className="rounded-md border border-amber-500/30 bg-amber-500/5 p-3 text-sm">
+                          Ask your school administrator to assign you an active student seat before requesting a class. This uses the school’s capacity and does not require student payment.
+                        </p>
+                      )}
+                      {studentClassOptions.data.classes.length === 0 ? (
+                        <p className="text-sm text-muted-foreground">There are no active classes available at this school yet.</p>
+                      ) : (
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                          <div className="flex-1 space-y-2">
+                            <Label htmlFor="student-class-select">Available classes</Label>
+                            <select
+                              id="student-class-select"
+                              className="h-10 w-full rounded-md border bg-background px-3 text-sm"
+                              value={studentClassId}
+                              onChange={(event) => setStudentClassId(event.currentTarget.value)}
+                            >
+                              <option value="">Select a class</option>
+                              {availableStudentClasses.map((schoolClass) => (
+                                <option key={schoolClass.id} value={schoolClass.id}>
+                                  {schoolClass.name} · {schoolClass.academic_year}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <Button
+                            type="button"
+                            disabled={!studentClassId || !studentClassOptions.data.hasActiveStudentSeat || requestClassJoin.isPending}
+                            onClick={() => requestClassJoin.mutate(studentClassId)}
+                          >
+                            {requestClassJoin.isPending ? "Sending request…" : "Request to join"}
+                          </Button>
+                        </div>
+                      )}
+                      {pendingStudentClasses.length > 0 && (
+                        <p className="text-sm text-muted-foreground">
+                          Awaiting approval: {pendingStudentClasses.map((schoolClass) => `${schoolClass.name} · ${schoolClass.academic_year}`).join(", ")}.
+                        </p>
+                      )}
+                      {joinedStudentClasses.length > 0 && (
+                        <p className="text-sm text-muted-foreground">
+                          Your classes: {joinedStudentClasses.map((schoolClass) => `${schoolClass.name} · ${schoolClass.academic_year}`).join(", ")}.
+                        </p>
+                      )}
+                    </>
+                  )}
+
+                  <section className="space-y-3 border-t pt-4">
+                    <div>
+                      <h3 className="font-medium">Have a class request code?</h3>
+                      <p className="text-sm text-muted-foreground">You can also use a code shared by your school administrator.</p>
+                    </div>
+                    <div className="flex flex-col gap-3 sm:flex-row">
+                      <Input
+                        aria-label="Class join request code"
+                        value={classJoinCode}
+                        onChange={(event) => setClassJoinCode(event.currentTarget.value.toUpperCase())}
+                        placeholder="Enter class request code"
+                        autoComplete="off"
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        className="shrink-0"
+                        disabled={!classJoinCode.trim() || studentClassOptions.isLoading || !studentClassOptions.data?.hasActiveStudentSeat || requestClassJoinByCode.isPending}
+                        onClick={() => requestClassJoinByCode.mutate()}
+                      >
+                        {requestClassJoinByCode.isPending ? "Sending request…" : "Request with code"}
+                      </Button>
+                    </div>
+                  </section>
+                </CardContent>
+              </Card>
             )}
 
             {isSchoolStaff && activePanel === "create-course" && !isSchoolPro && !capabilities.error && (
@@ -879,23 +1107,78 @@ export default function SchoolLearningPage() {
                         {isSchoolStaff && (
                           <fieldset className="space-y-3 rounded-lg border p-4">
                             <legend className="px-1 text-sm font-semibold">Assigned students</legend>
-                            <Button type="button" disabled={updateRoster.isPending || eligibleStudents.isLoading} onClick={() => updateRoster.mutate()}>
-                              {updateRoster.isPending ? "Saving roster…" : "Save roster"}
-                            </Button>
+                            <p className="text-sm text-muted-foreground">
+                              Add existing students with active school seats. CSV import only matches existing eligible student emails; it does not create accounts or assign seats.
+                            </p>
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              <div className="space-y-2">
+                                <Label htmlFor="course-roster-search">Find a student</Label>
+                                <Input
+                                  id="course-roster-search"
+                                  value={rosterSearch}
+                                  onChange={(event) => setRosterSearch(event.currentTarget.value)}
+                                  placeholder="Search by name or email"
+                                />
+                              </div>
+                              <div className="space-y-2">
+                                <Label htmlFor="course-roster-csv">Bulk add from CSV</Label>
+                                <Input
+                                  id="course-roster-csv"
+                                  type="file"
+                                  accept=".csv,text/csv"
+                                  disabled={eligibleStudents.isLoading}
+                                  onChange={(event) => {
+                                    const selectedFile = event.currentTarget.files?.[0];
+                                    if (selectedFile) {
+                                      void importCourseRosterCsv(selectedFile).catch((error: unknown) => {
+                                        toast({
+                                          title: "Could not read roster CSV",
+                                          description: getSchoolApiErrorMessage(error),
+                                          variant: "destructive",
+                                        });
+                                      });
+                                    }
+                                    event.currentTarget.value = "";
+                                  }}
+                                />
+                                <p className="text-xs text-muted-foreground">One email per row, or include an “email” column. Review matches before saving.</p>
+                              </div>
+                            </div>
+                            {rosterCsvSummary && <p role="status" className="text-sm text-muted-foreground">{rosterCsvSummary}</p>}
+                            <div className="flex flex-wrap items-center gap-3">
+                              <Button type="button" disabled={updateRoster.isPending || eligibleStudents.isLoading} onClick={() => updateRoster.mutate()}>
+                                {updateRoster.isPending ? "Saving assignments…" : "Save student assignments"}
+                              </Button>
+                              <p className="text-sm text-muted-foreground">{rosterStudentIds.length} students selected</p>
+                            </div>
                             {eligibleStudents.isLoading && <p className="text-sm text-muted-foreground">Loading eligible students…</p>}
                             {eligibleStudents.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(eligibleStudents.error)}</p>}
                             {!eligibleStudents.isLoading && !eligibleStudents.error && !eligibleStudents.data?.length && (
-                              <p className="text-sm text-muted-foreground">No eligible students. Assign student seats in My schools first.</p>
+                              <div className="space-y-2">
+                                <p className="text-sm text-muted-foreground">No eligible students are available yet. Add students as school members and assign their school-funded student seats first.</p>
+                                {selectedSchool?.role === "school_admin" && (
+                                  <Button asChild size="sm" variant="outline">
+                                    <Link href={`/schools?schoolId=${selectedSchoolId}&section=members`}>Manage members and seats</Link>
+                                  </Button>
+                                )}
+                              </div>
                             )}
-                            <div className="grid gap-2 sm:grid-cols-2">
-                              {eligibleStudents.data?.map((student) => (
+                            {!eligibleStudents.isLoading && !eligibleStudents.error && !!eligibleStudents.data?.length && filteredEligibleStudents.length === 0 && (
+                              <p className="text-sm text-muted-foreground">No students match that search.</p>
+                            )}
+                            <div className="grid max-h-80 gap-2 overflow-y-auto sm:grid-cols-2">
+                              {filteredEligibleStudents.map((student) => (
                                 <label key={student.userId} className="flex items-center gap-2 rounded-md border p-3 text-sm">
                                   <input
                                     type="checkbox"
                                     checked={rosterStudentIds.includes(student.userId)}
+                                    disabled={!rosterStudentIds.includes(student.userId) && rosterStudentIds.length >= 500}
                                     onChange={() => toggleRosterStudent(student.userId)}
                                   />
-                                  {student.fullName}
+                                  <span className="min-w-0">
+                                    <span className="block truncate">{student.fullName}</span>
+                                    <span className="block truncate text-xs text-muted-foreground">{student.email}</span>
+                                  </span>
                                 </label>
                               ))}
                             </div>

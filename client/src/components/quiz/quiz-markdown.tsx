@@ -57,13 +57,15 @@ export function QuizMarkdownContent({
   source,
   className = "",
   enableImageLightbox = false,
+  size = "sm",
 }: {
   source: string;
   className?: string;
   enableImageLightbox?: boolean;
+  size?: "sm" | "base";
 }) {
   return (
-    <div className={`prose prose-sm dark:prose-invert max-w-none break-words text-foreground ${className}`}>
+    <div className={`prose ${size === "base" ? "prose-base" : "prose-sm"} dark:prose-invert max-w-none break-words text-foreground ${className}`}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkBreaks, remarkMath]}
         rehypePlugins={[rehypeRaw, rehypeSanitize, rehypeKatex]}

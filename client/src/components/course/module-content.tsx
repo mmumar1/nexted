@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, BookOpenCheck, Download, Play } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpenCheck, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -13,6 +13,7 @@ import { getModuleDisplayLabel } from "@/lib/module-utils";
 import { QuizMarkdownContent } from "@/components/quiz/quiz-markdown";
 import { LessonSpeechControls } from "@/components/course/lesson-speech-controls";
 import { LessonContentBlocks, LessonContentPrintSheet, printLessonAsPdf } from "@/components/course/lesson-content-blocks";
+import { InlineModuleQuiz } from "@/components/course/inline-module-quiz";
 import type { Module } from "@shared/schema";
 
 interface ModuleContentProps {
@@ -21,7 +22,8 @@ interface ModuleContentProps {
   nextModule?: Module;
   requiresSubscription?: boolean;
   showSubscriptionPrompt?: boolean;
-  onTakeQuiz: () => void;
+  userId: string;
+  isStudentPreview: boolean;
   onSelectModule: (moduleId: string) => void;
   onRequestSubscription: () => void;
   onDismissSubscriptionPrompt: () => void;
@@ -35,7 +37,8 @@ export function ModuleContent({
   nextModule,
   requiresSubscription = false,
   showSubscriptionPrompt = false,
-  onTakeQuiz,
+  userId,
+  isStudentPreview,
   onSelectModule,
   onRequestSubscription,
   onDismissSubscriptionPrompt,
@@ -64,55 +67,66 @@ export function ModuleContent({
       </div>
 
       <div className="px-5 py-6 sm:px-7">
-        <LessonSpeechControls source={module.content} />
-        <QuizMarkdownContent source={module.content} enableImageLightbox />
-        <LessonContentBlocks blocks={module.contentBlocks} />
+        <div className="mx-auto max-w-3xl">
+          <LessonSpeechControls source={module.content} />
+          <section aria-label="Lesson explanation" className="lesson-reading-content">
+            <QuizMarkdownContent source={module.content} enableImageLightbox size="base" />
+            <LessonContentBlocks blocks={module.contentBlocks} />
+          </section>
 
-        {module.imageUrl && (
-          <img src={module.imageUrl} alt="" className="mt-6 max-h-80 w-full rounded-md object-cover" />
-        )}
-
-        {videoEmbeds.length > 0 && (
-          <div className="mt-8 space-y-6" aria-label="Module videos">
-            {videoEmbeds.map((embedUrl, index) => (
-              <section key={`${embedUrl}-${index}`} className="space-y-2">
-                <h3 className="text-sm font-medium text-muted-foreground">Video {index + 1}</h3>
-                <div className="w-full overflow-hidden rounded-lg border bg-black shadow-sm">
-                  <div className="aspect-video">
-                    <iframe
-                      className="h-full w-full"
-                      src={embedUrl}
-                      title={`${module.title} - Video ${index + 1}`}
-                      loading="lazy"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                      referrerPolicy="strict-origin-when-cross-origin"
-                      allowFullScreen
-                    />
-                  </div>
-                </div>
-              </section>
-            ))}
-          </div>
-        )}
-
-        <div className="mt-8 flex flex-wrap gap-3 border-t pt-5">
-          <Button type="button" variant="outline" className="no-print gap-2" onClick={printLessonAsPdf}>
-            <Download className="h-4 w-4" />
-            Print / save as PDF
-          </Button>
-          {module.hasQuiz && (
-            <Button className="gap-2" onClick={onTakeQuiz} data-testid={`button-take-quiz-${module.id}`}>
-              <Play className="h-4 w-4" />
-              {module.isQuizPassed ? "Retake Module Quiz" : "Take Module Quiz"}
-            </Button>
+          {module.imageUrl && (
+            <img src={module.imageUrl} alt="" className="mt-6 max-h-96 w-full rounded-md object-contain" />
           )}
+
+          {videoEmbeds.length > 0 && (
+            <div className="mt-8 space-y-6" aria-label="Module videos">
+              {videoEmbeds.map((embedUrl, index) => (
+                <section key={`${embedUrl}-${index}`} className="space-y-2">
+                  <h3 className="text-sm font-medium text-muted-foreground">Video {index + 1}</h3>
+                  <div className="w-full overflow-hidden rounded-lg border bg-black shadow-sm">
+                    <div className="aspect-video">
+                      <iframe
+                        className="h-full w-full"
+                        src={embedUrl}
+                        title={`${module.title} - Video ${index + 1}`}
+                        loading="lazy"
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                        referrerPolicy="strict-origin-when-cross-origin"
+                        allowFullScreen
+                      />
+                    </div>
+                  </div>
+                </section>
+              ))}
+            </div>
+          )}
+
+          {module.hasQuiz && (
+            <InlineModuleQuiz
+              moduleId={module.id}
+              courseId={module.courseId}
+              userId={userId}
+              isStudentPreview={isStudentPreview}
+              isModuleCompleted={module.isCompleted}
+            />
+          )}
+
+          <div className="mt-8 flex flex-wrap gap-3 border-t pt-5">
+            <Button type="button" variant="outline" className="no-print gap-2" onClick={printLessonAsPdf}>
+              <Download className="h-4 w-4" />
+              Save lesson as PDF
+            </Button>
+            <p className="self-center text-sm text-muted-foreground">
+              Use your device’s print menu to save or share a PDF.
+            </p>
+          </div>
+          <LessonContentPrintSheet
+            title={module.title}
+            content={module.content}
+            blocks={module.contentBlocks}
+            videos={module.videoUrls?.length ? module.videoUrls : module.videoUrl ? [module.videoUrl] : []}
+          />
         </div>
-        <LessonContentPrintSheet
-          title={module.title}
-          content={module.content}
-          blocks={module.contentBlocks}
-          videos={module.videoUrls?.length ? module.videoUrls : module.videoUrl ? [module.videoUrl] : []}
-        />
 
         <Dialog
           open={requiresSubscription && showSubscriptionPrompt}

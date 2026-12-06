@@ -152,10 +152,6 @@ export default function CoursePage() {
     ? (completedCount / modulesWithCompletion.length) * 100
     : 0;
 
-  const handleTakeQuiz = (moduleId: string) => {
-    setLocation(`/quiz/${moduleId}${previewSuffix}`);
-  };
-
   const handleSelectModule = (moduleId: string) => {
     setModuleSheetOpen(false);
     setShowSubscriptionPrompt(false);
@@ -320,7 +316,8 @@ export default function CoursePage() {
               nextModule={nextModule}
               requiresSubscription={!!nextModuleCandidate?.requiresSubscription}
               showSubscriptionPrompt={showSubscriptionPrompt}
-              onTakeQuiz={() => handleTakeQuiz(activeModule.id)}
+              userId={user.id}
+              isStudentPreview={isStudentPreview}
               onSelectModule={handleSelectModule}
               onRequestSubscription={() => setShowSubscriptionPrompt(true)}
               onDismissSubscriptionPrompt={() => setShowSubscriptionPrompt(false)}

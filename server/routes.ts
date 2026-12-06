@@ -49,6 +49,8 @@ import {
 } from "../shared/school-courses.js";
 import {
   schoolClassCreateSchema,
+  schoolClassJoinCodeSchema,
+  schoolClassJoinRequestReviewSchema,
   schoolClassRosterSchema,
   schoolClassStatusSchema,
 } from "../shared/school-classes.js";
@@ -677,7 +679,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       );
       return res.json(members
         .filter((member) => member.role === "student" && assignedStudentIds.has(member.userId))
-        .map(({ userId, fullName }) => ({ userId, fullName })));
+        .map(({ userId, fullName, email }) => ({ userId, fullName, email })));
     } catch (error) {
       console.error("Could not load eligible school course students:", error);
       return res.status(500).json({ error: "Could not load eligible students" });
@@ -851,6 +853,169 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Could not update school class status:", error);
       return res.status(500).json({ error: "Could not update school class" });
+    }
+  });
+
+  app.post("/api/schools/:schoolId/learning/classes/:classId/join-code", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    const schoolId = schoolIdSchema.safeParse(req.params.schoolId);
+    const classId = z.string().uuid().safeParse(req.params.classId);
+    if (!schoolId.success || !classId.success) return res.status(400).json({ error: "Invalid school or class ID" });
+
+    try {
+      const access = await requireSchoolLearningStaff(schoolId.data, requester.id, res);
+      if (!access) return;
+      if (access.membership.role !== "school_admin") {
+        return res.status(403).json({ error: "School administrator access required" });
+      }
+
+      const code = `CLASS-${randomBytes(16).toString("hex").toUpperCase()}`;
+      const codeHash = createHash("sha256").update(code).digest("hex");
+      const { error } = await createSupabaseAdminClient().rpc("create_school_class_join_code", {
+        p_school_id: schoolId.data,
+        p_class_id: classId.data,
+        p_actor_id: requester.id,
+        p_code_hash: codeHash,
+      });
+      if (error) {
+        if (/active school class not found/i.test(error.message)) return res.status(404).json({ error: error.message });
+        if (/school administrator|active school subscription|required/i.test(error.message)) {
+          return res.status(403).json({ error: error.message });
+        }
+        throw new Error(error.message);
+      }
+      return res.status(201).json({ code });
+    } catch (error) {
+      console.error("Could not create class join code:", error);
+      return res.status(500).json({ error: "Could not create class join code" });
+    }
+  });
+
+  app.post("/api/schools/class-join-requests", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    const input = schoolClassJoinCodeSchema.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ error: input.error.errors });
+
+    try {
+      const codeHash = createHash("sha256").update(input.data.code.toUpperCase()).digest("hex");
+      const { data, error } = await createSupabaseAdminClient().rpc("request_school_class_join", {
+        p_code_hash: codeHash,
+        p_student_id: requester.id,
+      });
+      if (error) {
+        if (/already pending|already in this class|duplicate key/i.test(error.message)) return res.status(409).json({ error: error.message });
+        if (/invalid, revoked, or unavailable/i.test(error.message)) return res.status(404).json({ error: error.message });
+        if (/join the school as a student|student membership|student seat/i.test(error.message)) {
+          return res.status(409).json({ error: error.message });
+        }
+        if (/school subscription|required/i.test(error.message)) {
+          return res.status(403).json({ error: error.message });
+        }
+        throw new Error(error.message);
+      }
+      return res.status(201).json(data);
+    } catch (error) {
+      console.error("Could not request class enrollment:", error);
+      return res.status(500).json({ error: "Could not request class enrollment" });
+    }
+  });
+
+  app.get("/api/schools/:schoolId/learning/classes/:classId/join-requests", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    const schoolId = schoolIdSchema.safeParse(req.params.schoolId);
+    const classId = z.string().uuid().safeParse(req.params.classId);
+    if (!schoolId.success || !classId.success) return res.status(400).json({ error: "Invalid school or class ID" });
+
+    try {
+      const access = await requireSchoolLearningStaff(schoolId.data, requester.id, res);
+      if (!access) return;
+      if (access.membership.role !== "school_admin") {
+        return res.status(403).json({ error: "School administrator access required" });
+      }
+      const client = createSupabaseAdminClient();
+      const { data: schoolClass, error: classError } = await client
+        .from("school_classes")
+        .select("id,name,academic_year")
+        .eq("id", classId.data)
+        .eq("school_id", schoolId.data)
+        .maybeSingle();
+      if (classError) throw new Error(classError.message);
+      if (!schoolClass) return res.status(404).json({ error: "School class not found" });
+
+      const { data: requests, error: requestError } = await client
+        .from("school_class_join_requests")
+        .select("id,student_id,requested_at")
+        .eq("class_id", classId.data)
+        .eq("status", "pending")
+        .order("requested_at", { ascending: true });
+      if (requestError) throw new Error(requestError.message);
+      if (!requests?.length) return res.json([]);
+
+      const { data: profiles, error: profilesError } = await client
+        .from("profiles")
+        .select("id,full_name,email")
+        .in("id", requests.map((request) => request.student_id));
+      if (profilesError) throw new Error(profilesError.message);
+      const profilesById = new Map((profiles ?? []).map((profile) => [profile.id, profile]));
+      return res.json(requests.map((request) => {
+        const student = profilesById.get(request.student_id);
+        return {
+          ...request,
+          class_id: schoolClass.id,
+          class_name: schoolClass.name,
+          academic_year: schoolClass.academic_year,
+          student_name: student?.full_name ?? "Student",
+          student_email: student?.email ?? "",
+        };
+      }));
+    } catch (error) {
+      console.error("Could not load class join requests:", error);
+      return res.status(500).json({ error: "Could not load class join requests" });
+    }
+  });
+
+  app.post("/api/schools/:schoolId/learning/classes/:classId/join-requests/:requestId/review", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    const schoolId = schoolIdSchema.safeParse(req.params.schoolId);
+    const classId = z.string().uuid().safeParse(req.params.classId);
+    const requestId = z.string().uuid().safeParse(req.params.requestId);
+    const input = schoolClassJoinRequestReviewSchema.safeParse(req.body);
+    if (!schoolId.success || !classId.success || !requestId.success) {
+      return res.status(400).json({ error: "Invalid school, class, or request ID" });
+    }
+    if (!input.success) return res.status(400).json({ error: input.error.errors });
+
+    try {
+      const access = await requireSchoolLearningStaff(schoolId.data, requester.id, res);
+      if (!access) return;
+      if (access.membership.role !== "school_admin") {
+        return res.status(403).json({ error: "School administrator access required" });
+      }
+      const { error } = await createSupabaseAdminClient().rpc("review_school_class_join_request", {
+        p_school_id: schoolId.data,
+        p_class_id: classId.data,
+        p_request_id: requestId.data,
+        p_actor_id: requester.id,
+        p_decision: input.data.decision,
+      });
+      if (error) {
+        if (/request not found/i.test(error.message)) return res.status(404).json({ error: error.message });
+        if (/already been reviewed|membership and seat must remain active|restore the class/i.test(error.message)) {
+          return res.status(409).json({ error: error.message });
+        }
+        if (/school administrator|active school subscription|required/i.test(error.message)) {
+          return res.status(403).json({ error: error.message });
+        }
+        throw new Error(error.message);
+      }
+      return res.json({ requestId: requestId.data, status: input.data.decision === "approve" ? "approved" : "denied" });
+    } catch (error) {
+      console.error("Could not review class join request:", error);
+      return res.status(500).json({ error: "Could not review class join request" });
     }
   });
 

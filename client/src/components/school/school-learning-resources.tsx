@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, ClipboardList, Download, FileText, Upload } from "lucide-react";
+import { Archive, ArchiveRestore, ClipboardList, Copy, Download, FileText, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -11,17 +11,23 @@ import { QuizMarkdownContent } from "@/components/quiz/quiz-markdown";
 import { getSchoolApiErrorMessage } from "@/lib/school-errors";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import type { SchoolClass } from "@shared/school-classes";
+import {
+  parseSchoolClassRosterCsv,
+  type SchoolClass,
+  type SchoolClassJoinRequest,
+} from "@shared/school-classes";
 import type { SchoolLearningResource } from "@shared/school-resources";
 
 interface EligibleStudent {
   userId: string;
   fullName: string;
+  email: string;
 }
 
 interface SchoolLearningResourcesProps {
   schoolId: string;
   isStaff: boolean;
+  isSchoolAdmin: boolean;
   staffAccessReady: boolean;
 }
 
@@ -40,7 +46,7 @@ function formatDueDate(value: string | null): string | null {
   return new Date(value).toLocaleString();
 }
 
-export function SchoolLearningResources({ schoolId, isStaff, staffAccessReady }: SchoolLearningResourcesProps) {
+export function SchoolLearningResources({ schoolId, isStaff, isSchoolAdmin, staffAccessReady }: SchoolLearningResourcesProps) {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [type, setType] = useState<"material" | "assignment">("material");
@@ -57,6 +63,9 @@ export function SchoolLearningResources({ schoolId, isStaff, staffAccessReady }:
   });
   const [editingClassId, setEditingClassId] = useState("");
   const [rosterStudentIds, setRosterStudentIds] = useState<string[]>([]);
+  const [rosterSearch, setRosterSearch] = useState("");
+  const [rosterCsvSummary, setRosterCsvSummary] = useState("");
+  const [classJoinCodes, setClassJoinCodes] = useState<Record<string, string>>({});
 
   const resources = useQuery<SchoolLearningResource[]>({
     queryKey: ["/api/schools", schoolId, "learning", "resources"],
@@ -73,6 +82,17 @@ export function SchoolLearningResources({ schoolId, isStaff, staffAccessReady }:
     queryFn: () => apiRequest("GET", `/api/schools/${schoolId}/learning/classes`),
     enabled: !!schoolId && isStaff && staffAccessReady,
   });
+  const joinRequests = useQuery<SchoolClassJoinRequest[]>({
+    queryKey: ["/api/schools", schoolId, "learning", "classes", editingClassId, "join-requests"],
+    queryFn: () => apiRequest("GET", `/api/schools/${schoolId}/learning/classes/${editingClassId}/join-requests`),
+    enabled: !!schoolId && isSchoolAdmin && !!editingClassId,
+  });
+  const filteredRosterStudents = useMemo(() => {
+    const search = rosterSearch.trim().toLowerCase();
+    return (students.data ?? []).filter((student) =>
+      !search || student.fullName.toLowerCase().includes(search) || student.email.toLowerCase().includes(search),
+    );
+  }, [rosterSearch, students.data]);
 
   const createClass = useMutation({
     mutationFn: () => apiRequest("POST", `/api/schools/${schoolId}/learning/classes`, {
@@ -99,6 +119,35 @@ export function SchoolLearningResources({ schoolId, isStaff, staffAccessReady }:
       toast({ title: "Class roster updated" });
     },
     onError: (error: Error) => toast({ title: "Could not update roster", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
+  });
+
+  const createClassJoinCode = useMutation({
+    mutationFn: (classId: string) => apiRequest(
+      "POST",
+      `/api/schools/${schoolId}/learning/classes/${classId}/join-code`,
+      {},
+    ) as Promise<{ code: string }>,
+    onSuccess: (result, classId) => {
+      setClassJoinCodes((current) => ({ ...current, [classId]: result.code }));
+      toast({ title: "Class request code created", description: "Creating another code will invalidate this one." });
+    },
+    onError: (error: Error) => toast({ title: "Could not create class code", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
+  });
+
+  const reviewJoinRequest = useMutation({
+    mutationFn: ({ classId, requestId, decision }: { classId: string; requestId: string; decision: "approve" | "deny" }) => apiRequest(
+      "POST",
+      `/api/schools/${schoolId}/learning/classes/${classId}/join-requests/${requestId}/review`,
+      { decision },
+    ),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["/api/schools", schoolId, "learning", "classes", editingClassId, "join-requests"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/schools", schoolId, "learning", "classes"] }),
+      ]);
+      toast({ title: "Class request reviewed" });
+    },
+    onError: (error: Error) => toast({ title: "Could not review class request", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const setClassStatus = useMutation({
@@ -185,6 +234,44 @@ export function SchoolLearningResources({ schoolId, isStaff, staffAccessReady }:
       ? current.filter((id) => id !== studentId)
       : [...current, studentId]);
   };
+  const importRosterCsv = async (file: File) => {
+    if (file.size > 1_000_000) throw new Error("Roster CSV must be 1 MB or smaller.");
+    const parsed = parseSchoolClassRosterCsv(await file.text());
+    const studentsByEmail = new Map((students.data ?? []).map((student) => [student.email.toLowerCase(), student]));
+    const unmatchedEmails: string[] = [];
+    const matchedIds = parsed.emails
+      .map((email) => {
+        const student = studentsByEmail.get(email);
+        if (!student) unmatchedEmails.push(email);
+        return student?.userId;
+      })
+      .filter((userId): userId is string => !!userId);
+    const nextRosterIds = Array.from(new Set([...rosterStudentIds, ...matchedIds]));
+    if (nextRosterIds.length > 500) {
+      setRosterCsvSummary("A class roster can contain no more than 500 students. Remove some selections before importing this CSV.");
+      return;
+    }
+    setRosterStudentIds(nextRosterIds);
+    setRosterCsvSummary(
+      `${matchedIds.length} eligible student${matchedIds.length === 1 ? "" : "s"} selected; `
+      + `${unmatchedEmails.length} unmatched or ineligible email${unmatchedEmails.length === 1 ? "" : "s"}`
+      + `${unmatchedEmails.length ? ` (${unmatchedEmails.slice(0, 10).join(", ")}${unmatchedEmails.length > 10 ? ", …" : ""})` : ""}; `
+      + `${parsed.invalidRows} invalid row${parsed.invalidRows === 1 ? "" : "s"}. Save the roster to apply changes.`,
+    );
+  };
+  const copyClassJoinCode = async (code: string) => {
+    try {
+      if (!navigator.clipboard) throw new Error("Clipboard access is unavailable in this browser.");
+      await navigator.clipboard.writeText(code);
+      toast({ title: "Class request code copied" });
+    } catch (error) {
+      toast({
+        title: "Could not copy class request code",
+        description: getSchoolApiErrorMessage(error),
+        variant: "destructive",
+      });
+    }
+  };
 
   if (isStaff && !staffAccessReady) {
     return <p role="status" className="text-sm text-muted-foreground">School access is being checked before loading resources and classes.</p>;
@@ -216,7 +303,7 @@ export function SchoolLearningResources({ schoolId, isStaff, staffAccessReady }:
         <Card>
           <CardHeader>
             <CardTitle>School classes</CardTitle>
-            <CardDescription>Create classes for an academic year, add eligible students, and target resources to a whole class.</CardDescription>
+            <CardDescription>Create classes for an academic year, add students individually or from a CSV, review class requests, and target resources to a whole class.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <Button type="button" disabled={createClass.isPending || !className.trim() || !/^\d{4}\/\d{4}$/.test(academicYear)} onClick={() => createClass.mutate()}>
@@ -240,8 +327,10 @@ export function SchoolLearningResources({ schoolId, isStaff, staffAccessReady }:
                       <Button type="button" size="sm" variant="outline" onClick={() => {
                         setEditingClassId(editingClassId === schoolClass.id ? "" : schoolClass.id);
                         setRosterStudentIds(schoolClass.student_ids ?? []);
+                        setRosterCsvSummary("");
+                        setRosterSearch("");
                       }}>
-                        {editingClassId === schoolClass.id ? "Close roster" : "Manage roster"}
+                        {editingClassId === schoolClass.id ? "Close roster" : "Add / manage students"}
                       </Button>
                       <Button
                         type="button"
@@ -259,23 +348,135 @@ export function SchoolLearningResources({ schoolId, isStaff, staffAccessReady }:
                   </div>
                   {editingClassId === schoolClass.id && (
                     <div className="mt-3 space-y-3 border-t pt-3">
+                      <p className="text-sm text-muted-foreground">
+                        Add students with the checklist or import a CSV containing an email column. Only existing school students with active student seats are eligible; this does not assign seats. Class rosters are limited to 500 students.
+                      </p>
                       <Button
                         type="button"
-                        size="sm"
                         disabled={saveRoster.isPending || students.isLoading || schoolClass.status !== "active"}
                         onClick={() => saveRoster.mutate({ classId: schoolClass.id, studentIds: rosterStudentIds })}
                       >
-                        {saveRoster.isPending ? "Saving…" : "Save roster"}
+                        {saveRoster.isPending ? "Saving…" : "Save class roster"}
                       </Button>
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <div className="space-y-2">
+                          <Label htmlFor={`roster-search-${schoolClass.id}`}>Find an eligible student</Label>
+                          <Input
+                            id={`roster-search-${schoolClass.id}`}
+                            value={rosterSearch}
+                            onChange={(event) => setRosterSearch(event.currentTarget.value)}
+                            placeholder="Search by name or email"
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor={`roster-csv-${schoolClass.id}`}>Bulk add from CSV</Label>
+                          <Input
+                            id={`roster-csv-${schoolClass.id}`}
+                            type="file"
+                            accept=".csv,text/csv"
+                            disabled={students.isLoading || schoolClass.status !== "active"}
+                            onChange={(event) => {
+                              const selectedFile = event.currentTarget.files?.[0];
+                              if (selectedFile) {
+                                void importRosterCsv(selectedFile).catch((error: unknown) => {
+                                  toast({
+                                    title: "Could not read roster CSV",
+                                    description: getSchoolApiErrorMessage(error),
+                                    variant: "destructive",
+                                  });
+                                });
+                              }
+                              event.currentTarget.value = "";
+                            }}
+                          />
+                          <p className="text-xs text-muted-foreground">One email per row, or a CSV with an “email” column. Import selects matches; save the roster to apply.</p>
+                        </div>
+                      </div>
+                      {rosterCsvSummary && <p role="status" className="text-sm text-muted-foreground">{rosterCsvSummary}</p>}
+                      {students.isError && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(students.error)}</p>}
+                      {!students.isLoading && !students.isError && students.data?.length === 0 && (
+                        <p className="text-sm text-muted-foreground">No eligible students yet. Add them as school students and assign student seats in My schools first.</p>
+                      )}
                       <div className="grid gap-2 sm:grid-cols-2">
-                        {students.data?.map((student) => (
+                        {filteredRosterStudents.map((student) => (
                           <label key={student.userId} className="flex items-center gap-2 rounded-md border p-2 text-sm">
-                            <input type="checkbox" checked={rosterStudentIds.includes(student.userId)} onChange={() => toggleRosterStudent(student.userId)} />
-                            {student.fullName}
+                            <input
+                              type="checkbox"
+                              checked={rosterStudentIds.includes(student.userId)}
+                              disabled={!rosterStudentIds.includes(student.userId) && rosterStudentIds.length >= 500}
+                              onChange={() => toggleRosterStudent(student.userId)}
+                            />
+                            <span className="min-w-0">
+                              <span className="block truncate">{student.fullName}</span>
+                              <span className="block truncate text-xs text-muted-foreground">{student.email}</span>
+                            </span>
                           </label>
                         ))}
                       </div>
                       {schoolClass.status !== "active" && <p className="text-xs text-muted-foreground">Restore this class before changing its roster.</p>}
+
+                      {isSchoolAdmin && schoolClass.status === "active" && (
+                        <section className="space-y-3 rounded-md border-t pt-3">
+                          <div>
+                            <h4 className="font-medium">Student join requests</h4>
+                            <p className="text-sm text-muted-foreground">Share a class request code with eligible students. Requests need school-admin approval.</p>
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={createClassJoinCode.isPending}
+                            onClick={() => createClassJoinCode.mutate(schoolClass.id)}
+                          >
+                            {createClassJoinCode.isPending ? "Creating code…" : "Create / replace request code"}
+                          </Button>
+                          {classJoinCodes[schoolClass.id] && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <code className="rounded bg-muted px-2 py-1 font-mono">{classJoinCodes[schoolClass.id]}</code>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => void copyClassJoinCode(classJoinCodes[schoolClass.id])}
+                              >
+                                <Copy className="mr-2 h-4 w-4" />Copy code
+                              </Button>
+                            </div>
+                          )}
+                          {joinRequests.isLoading && <p className="text-sm text-muted-foreground">Loading pending requests…</p>}
+                          {joinRequests.isError && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(joinRequests.error)}</p>}
+                          {!joinRequests.isLoading && !joinRequests.isError && !joinRequests.data?.length && (
+                            <p className="text-sm text-muted-foreground">No pending requests for this class.</p>
+                          )}
+                          {joinRequests.data?.map((request) => (
+                            <div key={request.id} className="flex flex-col gap-3 rounded-md border p-3 sm:flex-row sm:items-center sm:justify-between">
+                              <div className="min-w-0">
+                                <p className="font-medium">{request.student_name}</p>
+                                <p className="truncate text-sm text-muted-foreground">{request.student_email} · requested {new Date(request.requested_at).toLocaleDateString()}</p>
+                              </div>
+                              <div className="flex gap-2">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={reviewJoinRequest.isPending}
+                                  onClick={() => reviewJoinRequest.mutate({ classId: schoolClass.id, requestId: request.id, decision: "approve" })}
+                                >
+                                  Approve
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={reviewJoinRequest.isPending}
+                                  onClick={() => reviewJoinRequest.mutate({ classId: schoolClass.id, requestId: request.id, decision: "deny" })}
+                                >
+                                  Decline
+                                </Button>
+                              </div>
+                            </div>
+                          ))}
+                        </section>
+                      )}
                     </div>
                   )}
                 </div>

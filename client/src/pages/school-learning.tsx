@@ -639,6 +639,7 @@ export default function SchoolLearningPage() {
               <SchoolLearningResources
                 schoolId={selectedSchoolId}
                 isStaff={!!isSchoolStaff}
+                isSchoolAdmin={selectedSchool?.role === "school_admin"}
                 staffAccessReady={!isSchoolStaff || capabilities.isSuccess}
               />
             )}

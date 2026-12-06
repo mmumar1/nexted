@@ -33,6 +33,14 @@ interface CreatedSchoolInvitation {
   expiresAt: string;
 }
 
+interface ClassJoinRequestResult {
+  id: string;
+  classId: string;
+  className: string;
+  academicYear: string;
+  status: "pending";
+}
+
 interface SchoolBillingInvoice {
   id: string;
   plan: SchoolPlanId;
@@ -121,6 +129,8 @@ export default function SchoolsPage() {
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [joinCode, setJoinCode] = useState("");
+  const [classJoinCode, setClassJoinCode] = useState("");
+  const [requestedClass, setRequestedClass] = useState<ClassJoinRequestResult | null>(null);
   const [selectedSchoolId, setSelectedSchoolId] = useState(
     () => new URLSearchParams(window.location.search).get("schoolId") ?? "",
   );
@@ -224,6 +234,23 @@ export default function SchoolsPage() {
       toast({ title: "You joined the school", description: "Your Learnpedia account and learning history remain yours." });
     },
     onError: (error: Error) => toast({ title: "Could not join school", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
+  });
+
+  const requestClassJoin = useMutation({
+    mutationFn: () => apiRequest("POST", "/api/schools/class-join-requests", { code: classJoinCode }),
+    onSuccess: (request: ClassJoinRequestResult) => {
+      setClassJoinCode("");
+      setRequestedClass(request);
+      toast({
+        title: "Class join request sent",
+        description: `Your request to join ${request.className} (${request.academicYear}) is awaiting school-admin approval.`,
+      });
+    },
+    onError: (error: Error) => toast({
+      title: "Could not request class enrollment",
+      description: getSchoolApiErrorMessage(error),
+      variant: "destructive",
+    }),
   });
 
   const createJoinCode = useMutation({
@@ -387,6 +414,36 @@ export default function SchoolsPage() {
             <Button disabled={!joinCode.trim() || joinSchool.isPending} onClick={() => joinSchool.mutate()}>
               {joinSchool.isPending ? "Joining…" : "Join school"}
             </Button>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2"><UserPlus className="h-5 w-5" />Request to join a class</CardTitle>
+            <CardDescription>
+              Enter a class request code from your school administrator. You must already be an active student member of that school with an assigned student seat; approval adds you to the class.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 sm:flex sm:items-start sm:gap-3 sm:space-y-0">
+            <Input
+              aria-label="Class join request code"
+              value={classJoinCode}
+              onChange={(event) => setClassJoinCode(event.currentTarget.value.toUpperCase())}
+              placeholder="Enter class request code"
+              autoComplete="off"
+            />
+            <Button
+              className="shrink-0"
+              disabled={!classJoinCode.trim() || requestClassJoin.isPending}
+              onClick={() => requestClassJoin.mutate()}
+            >
+              {requestClassJoin.isPending ? "Sending request…" : "Request to join class"}
+            </Button>
+            {requestedClass && (
+              <p role="status" className="text-sm text-muted-foreground sm:basis-full">
+                Pending approval for {requestedClass.className} · {requestedClass.academicYear}.
+              </p>
+            )}
           </CardContent>
         </Card>
 

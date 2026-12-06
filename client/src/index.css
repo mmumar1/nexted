@@ -193,9 +193,25 @@
     @apply hidden;
   }
 
+  .lesson-activities-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+    gap: 1.25rem;
+    align-items: stretch;
+  }
+
+  .lesson-activities-grid[data-count="1"] {
+    grid-template-columns: min(100%, 19rem);
+    justify-content: center;
+  }
+
+  .lesson-activities-grid[data-count="2"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .lesson-flip-card {
     width: 100%;
-    max-width: 19rem;
+    min-width: 0;
     aspect-ratio: 3 / 4;
     perspective: 1000px;
   }
@@ -226,6 +242,12 @@
   @media (prefers-reduced-motion: reduce) {
     .lesson-flip-card-inner {
       transition-duration: 0.01ms;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .lesson-activities-grid[data-count="2"] {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 

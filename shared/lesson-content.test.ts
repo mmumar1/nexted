@@ -48,14 +48,34 @@ describe("lesson content blocks", () => {
     ]).success, false);
   });
 
-  it("enforces a total lesson content limit", () => {
-    const result = lessonContentBlocksSchema.safeParse([
-      { type: "flashcard", front: "x".repeat(2_000), back: "b".repeat(5_000) },
-      { type: "reveal", title: "a".repeat(160), content: "b".repeat(10_000) },
-      { type: "flashcard", front: "c".repeat(2_000), back: "d".repeat(5_000) },
-      { type: "reveal", title: "e".repeat(160), content: "f".repeat(10_000) },
-    ]);
+  it("limits interactive card text to copy that fits the portrait layout", () => {
+    assert.equal(lessonContentBlocksSchema.safeParse([
+      { type: "reveal", title: "p".repeat(120), content: "e".repeat(400) },
+      { type: "flashcard", front: "f".repeat(120), back: "a".repeat(400) },
+    ]).success, true);
+    assert.equal(lessonContentBlocksSchema.safeParse([
+      { type: "reveal", title: "p".repeat(121), content: "Explanation." },
+    ]).success, false);
+    assert.equal(lessonContentBlocksSchema.safeParse([
+      { type: "reveal", title: "Prompt", content: "e".repeat(401) },
+    ]).success, false);
+    assert.equal(lessonContentBlocksSchema.safeParse([
+      { type: "flashcard", front: "f".repeat(121), back: "Answer." },
+    ]).success, false);
+    assert.equal(lessonContentBlocksSchema.safeParse([
+      { type: "flashcard", front: "Front", back: "a".repeat(401) },
+    ]).success, false);
+  });
 
-    assert.equal(result.success, false);
+  it("enforces the total lesson content limit after per-card limits", () => {
+    const withinLimit = lessonContentBlocksSchema.safeParse(
+      Array.from({ length: 57 }, () => ({ type: "flashcard" as const, front: "f".repeat(120), back: "a".repeat(400) })),
+    );
+    const overLimit = lessonContentBlocksSchema.safeParse(
+      Array.from({ length: 58 }, () => ({ type: "flashcard" as const, front: "f".repeat(120), back: "a".repeat(400) })),
+    );
+
+    assert.equal(withinLimit.success, true);
+    assert.equal(overLimit.success, false);
   });
 });

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Download, Lightbulb, Link2, ListChecks, RotateCcw, Sparkles, Target, Trash2 } from "lucide-react";
-import type { LessonContentBlock } from "@shared/lesson-content";
+import { Download, Lightbulb, Link2, ListChecks, RotateCcw, Target, Trash2 } from "lucide-react";
+import { LESSON_CONTENT_TEXT_LIMITS, type LessonContentBlock } from "@shared/lesson-content";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -110,7 +110,11 @@ export function LessonContentBlocks({ blocks }: { blocks?: LessonContentBlock[] 
   if (!interactiveBlocks.length) return null;
 
   return (
-    <section className="mt-7 grid justify-items-center gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-label="Interactive lesson activities">
+    <section
+      className="lesson-activities-grid mt-7"
+      data-count={interactiveBlocks.length}
+      aria-label="Interactive lesson activities"
+    >
       {interactiveBlocks.map((block, index) => block.type === "reveal" ? (
         <LessonFlipCard
           key={`reveal-${index}`}
@@ -206,7 +210,6 @@ function LessonFlipCard({
   const backButtonRef = useRef<HTMLButtonElement>(null);
   const shouldMoveFocus = useRef(false);
   const label = kind === "reveal" ? "Explanation card" : "Flashcard";
-  const Icon = kind === "reveal" ? Lightbulb : Sparkles;
 
   useLayoutEffect(() => {
     if (frontFaceRef.current) frontFaceRef.current.inert = isFlipped;
@@ -227,34 +230,33 @@ function LessonFlipCard({
       <div className={`lesson-flip-card-inner${isFlipped ? " is-flipped" : ""}`}>
         <div
           ref={frontFaceRef}
-          className="lesson-flip-card-face flex items-center justify-center rounded-2xl border-2 border-primary/25 bg-gradient-to-br from-primary/10 via-card to-secondary/10 shadow-sm"
+          className="lesson-flip-card-face flex items-center justify-center overflow-hidden rounded-2xl border-2 border-primary/25 bg-card"
           aria-hidden={isFlipped}
         >
           <button
             ref={frontButtonRef}
             type="button"
-            className="flex h-full w-full flex-col items-center justify-center gap-5 overflow-y-auto rounded-2xl p-6 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-            aria-label={`${label}: ${front}. Tap to reveal the other side.`}
+            className="flex h-full w-full flex-col items-center justify-center gap-5 overflow-hidden rounded-2xl p-6 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            aria-label={`${label}: ${front}. Tap to open the other side.`}
             onClick={() => flipTo(true)}
           >
             <span className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-primary">
-              <Icon className="h-5 w-5" aria-hidden="true" />
-              {kind === "reveal" ? "Tap to reveal" : "Flashcard"}
+              {kind === "reveal" && <Lightbulb className="h-5 w-5" aria-hidden="true" />}
+              {kind === "reveal" ? "Reveal" : "Flashcard"}
             </span>
             <span className="max-w-full whitespace-pre-wrap break-words text-xl font-semibold sm:text-2xl">{front}</span>
-            <span className="text-sm text-muted-foreground">Tap or press Enter to flip</span>
+            <span className="text-sm text-muted-foreground">Tap to open</span>
           </button>
         </div>
         <div
           ref={backFaceRef}
-          className="lesson-flip-card-face lesson-flip-card-back flex flex-col gap-4 rounded-2xl border-2 border-secondary/35 bg-gradient-to-br from-secondary/10 via-card to-primary/5 p-5 shadow-sm"
+          className="lesson-flip-card-face lesson-flip-card-back flex flex-col gap-4 overflow-hidden rounded-2xl border-2 border-secondary/35 bg-card p-5"
           aria-hidden={!isFlipped}
         >
           <div className="flex items-center justify-between gap-2 text-sm font-semibold text-muted-foreground">
             <span>{kind === "reveal" ? "Explanation" : "Answer"}</span>
-            <Icon className="h-5 w-5 shrink-0 text-secondary" aria-hidden="true" />
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto text-base leading-relaxed" aria-live="polite">
+          <div className="min-h-0 flex-1 overflow-hidden break-words text-base leading-relaxed" aria-live="polite">
             {back}
           </div>
           <Button
@@ -303,7 +305,9 @@ export function LessonContentBlockEditor({
     <section className="space-y-3 rounded-lg border bg-muted/20 p-4" aria-label="Lesson structure and activities">
       <div>
         <h3 className="font-semibold">Lesson structure and activities</h3>
-        <p className="text-sm text-muted-foreground">Add learning metadata, sources, or optional interactive activities.</p>
+        <p className="text-sm text-muted-foreground">
+          Add learning metadata, sources, or optional interactive activities. Keep card text concise to fit without scrolling; reveal prompts and flashcard fronts allow {LESSON_CONTENT_TEXT_LIMITS.revealPrompt} characters, and explanations and answers allow {LESSON_CONTENT_TEXT_LIMITS.revealExplanation}.
+        </p>
       </div>
       {blocks.map((block, index) => (
         <div key={`${block.type}-${index}`} className="space-y-3 rounded-md border bg-background p-3">
@@ -323,14 +327,14 @@ export function LessonContentBlockEditor({
             <>
               <Input
                 value={block.title}
-                maxLength={160}
+                maxLength={LESSON_CONTENT_TEXT_LIMITS.revealPrompt}
                 placeholder="Prompt shown before revealing"
                 aria-label={`Reveal prompt ${index + 1}`}
                 onChange={(event) => updateBlock(index, { title: event.target.value })}
               />
               <Textarea
                 value={block.content}
-                maxLength={10_000}
+                maxLength={LESSON_CONTENT_TEXT_LIMITS.revealExplanation}
                 placeholder="Explanation shown when opened"
                 aria-label={`Reveal explanation ${index + 1}`}
                 onChange={(event) => updateBlock(index, { content: event.target.value })}
@@ -340,14 +344,14 @@ export function LessonContentBlockEditor({
             <>
               <Input
                 value={block.front}
-                maxLength={2_000}
+                maxLength={LESSON_CONTENT_TEXT_LIMITS.flashcardFront}
                 placeholder="Card front"
                 aria-label={`Flashcard front ${index + 1}`}
                 onChange={(event) => updateBlock(index, { front: event.target.value })}
               />
               <Textarea
                 value={block.back}
-                maxLength={5_000}
+                maxLength={LESSON_CONTENT_TEXT_LIMITS.flashcardBack}
                 placeholder="Card answer"
                 aria-label={`Flashcard answer ${index + 1}`}
                 onChange={(event) => updateBlock(index, { back: event.target.value })}
@@ -419,7 +423,6 @@ export function LessonContentBlockEditor({
           disabled={blocks.length >= 100}
           onClick={() => onChange([...blocks, { type: "flashcard", front: "", back: "" }])}
         >
-          <Sparkles className="mr-2 h-4 w-4" />
           Add flashcard
         </Button>
       </div>

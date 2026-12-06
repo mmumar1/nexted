@@ -1,15 +1,22 @@
 import { z } from "zod";
 
+export const LESSON_CONTENT_TEXT_LIMITS = {
+  revealPrompt: 120,
+  revealExplanation: 400,
+  flashcardFront: 120,
+  flashcardBack: 400,
+} as const;
+
 const revealBlockSchema = z.object({
   type: z.literal("reveal"),
-  title: z.string().trim().min(1).max(160),
-  content: z.string().trim().min(1).max(10_000),
+  title: z.string().trim().min(1).max(LESSON_CONTENT_TEXT_LIMITS.revealPrompt),
+  content: z.string().trim().min(1).max(LESSON_CONTENT_TEXT_LIMITS.revealExplanation),
 });
 
 const flashcardBlockSchema = z.object({
   type: z.literal("flashcard"),
-  front: z.string().trim().min(1).max(2_000),
-  back: z.string().trim().min(1).max(5_000),
+  front: z.string().trim().min(1).max(LESSON_CONTENT_TEXT_LIMITS.flashcardFront),
+  back: z.string().trim().min(1).max(LESSON_CONTENT_TEXT_LIMITS.flashcardBack),
 });
 
 const objectiveBlockSchema = z.object({

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, ArrowLeft, BookOpen, CheckCircle2, Pencil, Plus, School, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, ArrowRight, BookOpen, CheckCircle2, Pencil, Plus, School, Trash2 } from "lucide-react";
 import { Navbar } from "@/components/navbar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -33,14 +34,18 @@ import type { SchoolWorkspace } from "@shared/schema";
 import type {
   SchoolPrivateCourseLessonProgress,
   SchoolPrivateCourseModule,
+  SchoolPrivateCourseAccessRequest,
   SchoolPrivateCourseQuizAttemptResult,
   SchoolPrivateCourseQuizLearnerSummary,
   SchoolPrivateCourseQuizQuestion,
   SchoolPrivateCourseQuizSave,
   SchoolPrivateCourseQuizSummary,
   SchoolPrivateCourseStudentProgress,
+  SchoolCourseStudentPage,
   SchoolPrivateCourseSummary,
 } from "@shared/school-courses";
+
+const STUDENT_PICKER_PAGE_SIZE = 25;
 
 interface EligibleStudent {
   userId: string;
@@ -64,6 +69,13 @@ interface ClassJoinRequestResult {
   classId: string;
   className: string;
   academicYear: string;
+  status: "pending";
+}
+
+interface CourseAccessRequestResult {
+  id: string;
+  courseId: string;
+  courseTitle: string;
   status: "pending";
 }
 
@@ -152,11 +164,14 @@ export default function SchoolLearningPage() {
   const [courseEditDescription, setCourseEditDescription] = useState("");
   const [rosterStudentIds, setRosterStudentIds] = useState<string[]>([]);
   const [rosterSearch, setRosterSearch] = useState("");
+  const [rosterPage, setRosterPage] = useState(0);
   const [rosterCsvSummary, setRosterCsvSummary] = useState("");
   const [courseClassIds, setCourseClassIds] = useState<string[]>([]);
   const [moduleEditDraft, setModuleEditDraft] = useState<SchoolModuleEditDraft | null>(null);
   const [draftModules, setDraftModules] = useState<DraftModule[]>([createModule()]);
   const [studentIds, setStudentIds] = useState<string[]>([]);
+  const [studentSearch, setStudentSearch] = useState("");
+  const [studentPage, setStudentPage] = useState(0);
   const [classIds, setClassIds] = useState<string[]>([]);
   const [quizEditor, setQuizEditor] = useState<SchoolQuizEditorDraft>({
     title: "",
@@ -187,6 +202,7 @@ export default function SchoolLearningPage() {
 
   const selectedSchool = schools.data?.find((school) => school.id === selectedSchoolId);
   const isSchoolStaff = selectedSchool?.role === "school_admin" || selectedSchool?.role === "teacher";
+  const isSchoolAdmin = selectedSchool?.role === "school_admin";
   const capabilities = useQuery<SchoolLearningCapabilities>({
     queryKey: ["/api/schools", selectedSchoolId, "learning", "capabilities"],
     queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/capabilities`),
@@ -199,10 +215,16 @@ export default function SchoolLearningPage() {
     queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/courses`),
     enabled: !!selectedSchoolId && (!isSchoolStaff || capabilities.isSuccess),
   });
-  const eligibleStudents = useQuery<EligibleStudent[]>({
-    queryKey: ["/api/schools", selectedSchoolId, "learning", "students"],
-    queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/students`),
-    enabled: !!selectedSchoolId && !!isSchoolStaff && capabilities.isSuccess,
+  const pickerSearch = activePanel === "create-course" ? studentSearch : rosterSearch;
+  const pickerPage = activePanel === "create-course" ? studentPage : rosterPage;
+  const eligibleStudents = useQuery<SchoolCourseStudentPage>({
+    queryKey: ["/api/schools", selectedSchoolId, "learning", "students", "search", pickerSearch, pickerPage],
+    queryFn: () => apiRequest(
+      "GET",
+      `/api/schools/${selectedSchoolId}/learning/students/search?search=${encodeURIComponent(pickerSearch)}&offset=${pickerPage * STUDENT_PICKER_PAGE_SIZE}&limit=${STUDENT_PICKER_PAGE_SIZE}`,
+    ),
+    enabled: !!selectedSchoolId && !!isSchoolStaff && capabilities.isSuccess
+      && (activePanel === "create-course" || (activePanel === "courses" && !!selectedCourseId)),
   });
   const schoolClasses = useQuery<SchoolClass[]>({
     queryKey: ["/api/schools", selectedSchoolId, "learning", "classes"],
@@ -224,17 +246,28 @@ export default function SchoolLearningPage() {
     queryFn: () => apiRequest("GET", `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}/progress`),
     enabled: !!selectedSchoolId && !!selectedCourseId && !!isSchoolStaff && !!isSchoolPro && capabilities.isSuccess,
   });
+  const courseAccessRequests = useQuery<SchoolPrivateCourseAccessRequest[]>({
+    queryKey: ["/api/schools", selectedSchoolId, "learning", "courses", selectedCourseId, "access-requests"],
+    queryFn: () => apiRequest(
+      "GET",
+      `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}/access-requests`,
+    ),
+    enabled: !!selectedSchoolId && !!selectedCourseId && !!isSchoolAdmin && capabilities.isSuccess,
+  });
 
   useEffect(() => {
-    if (!courses.data?.length) {
+    const selectableCourses = isSchoolStaff
+      ? courses.data ?? []
+      : (courses.data ?? []).filter((course) => course.student_access === "assigned");
+    if (!selectableCourses.length) {
       setSelectedCourseId("");
       setModuleEditDraft(null);
       return;
     }
-    if (!courses.data.some((course) => course.id === selectedCourseId)) {
-      setSelectedCourseId(courses.data[0].id);
+    if (!selectableCourses.some((course) => course.id === selectedCourseId)) {
+      setSelectedCourseId(selectableCourses[0].id);
     }
-  }, [courses.data, selectedCourseId]);
+  }, [courses.data, isSchoolStaff, selectedCourseId]);
 
   useEffect(() => {
     if (!courseDetail.data) return;
@@ -242,14 +275,27 @@ export default function SchoolLearningPage() {
     setCourseEditDescription(courseDetail.data.course.description);
     setRosterStudentIds(courseDetail.data.rosterStudentIds ?? []);
     setRosterSearch("");
+    setRosterPage(0);
     setRosterCsvSummary("");
     setCourseClassIds(courseDetail.data.classTargetIds ?? []);
   }, [courseDetail.dataUpdatedAt, courseDetail.data]);
 
-  const lessonModules = useMemo(
-    () => (courseDetail.data?.modules ?? []).filter((module) => module.parent_module_id),
+  const courseRootModules = useMemo(
+    () => (courseDetail.data?.modules ?? [])
+      .filter((module) => !module.parent_module_id)
+      .sort((left, right) => left.sort_order - right.sort_order),
     [courseDetail.data?.modules],
   );
+  const lessonModules = useMemo(() => {
+    const rootOrder = new Map(courseRootModules.map((module) => [module.id, module.sort_order]));
+    return (courseDetail.data?.modules ?? [])
+      .filter((module) => !!module.parent_module_id)
+      .sort((left, right) =>
+        (rootOrder.get(left.parent_module_id ?? "") ?? 0) - (rootOrder.get(right.parent_module_id ?? "") ?? 0)
+        || left.sort_order - right.sort_order
+        || left.id.localeCompare(right.id),
+      );
+  }, [courseDetail.data?.modules, courseRootModules]);
   const activeLesson = lessonModules.find((module) => module.id === selectedLessonId) ?? lessonModules[0];
   const activeModule = activeLesson
     ? courseDetail.data?.modules.find((module) => module.id === activeLesson.parent_module_id)
@@ -258,14 +304,13 @@ export default function SchoolLearningPage() {
   const activeLessonProgress = activeLesson
     ? courseDetail.data?.lessonProgress[activeLesson.id]
     : undefined;
-  const filteredEligibleStudents = useMemo(() => {
-    const search = rosterSearch.trim().toLowerCase();
-    return (eligibleStudents.data ?? []).filter((student) =>
-      !search
-      || student.fullName.toLowerCase().includes(search)
-      || student.email.toLowerCase().includes(search),
-    );
-  }, [eligibleStudents.data, rosterSearch]);
+  const activeLessonIndex = activeLesson ? lessonModules.findIndex((module) => module.id === activeLesson.id) : -1;
+  const previousLesson = activeLessonIndex > 0 ? lessonModules[activeLessonIndex - 1] : undefined;
+  const nextLesson = activeLessonIndex >= 0 ? lessonModules[activeLessonIndex + 1] : undefined;
+  const eligibleStudentRows = eligibleStudents.data?.students ?? [];
+  const pickerDisplayPage = eligibleStudents.data
+    ? Math.floor(eligibleStudents.data.offset / STUDENT_PICKER_PAGE_SIZE)
+    : pickerPage;
   const availableStudentClasses = studentClassOptions.data?.classes.filter(
     (schoolClass) => schoolClass.membershipStatus === "available",
   ) ?? [];
@@ -428,6 +473,50 @@ export default function SchoolLearningPage() {
     }),
   });
 
+  const requestCourseAccess = useMutation({
+    mutationFn: (courseId: string) => apiRequest(
+      "POST",
+      `/api/schools/${selectedSchoolId}/learning/courses/${courseId}/access-requests`,
+      {},
+    ),
+    onSuccess: async (request: CourseAccessRequestResult) => {
+      await queryClient.invalidateQueries({
+        queryKey: ["/api/schools", selectedSchoolId, "learning", "courses"],
+      });
+      toast({
+        title: "Course access requested",
+        description: `Your request for ${request.courseTitle} is awaiting school-admin approval.`,
+      });
+    },
+    onError: (error: Error) => toast({
+      title: "Could not request course access",
+      description: getSchoolApiErrorMessage(error),
+      variant: "destructive",
+    }),
+  });
+
+  const reviewCourseAccessRequest = useMutation({
+    mutationFn: ({ requestId, decision }: { requestId: string; decision: "approve" | "deny" }) => apiRequest(
+      "POST",
+      `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}/access-requests/${requestId}/review`,
+      { decision },
+    ),
+    onSuccess: async () => {
+      await Promise.all([
+        invalidateSelectedCourse(),
+        queryClient.invalidateQueries({
+          queryKey: ["/api/schools", selectedSchoolId, "learning", "courses", selectedCourseId, "access-requests"],
+        }),
+      ]);
+      toast({ title: "Course access request reviewed" });
+    },
+    onError: (error: Error) => toast({
+      title: "Could not review course access request",
+      description: getSchoolApiErrorMessage(error),
+      variant: "destructive",
+    }),
+  });
+
   const updateClassTargets = useMutation({
     mutationFn: () => apiRequest(
       "PUT",
@@ -559,9 +648,14 @@ export default function SchoolLearningPage() {
   };
 
   const toggleStudent = (studentId: string) => {
-    setStudentIds((selected) => selected.includes(studentId)
-      ? selected.filter((id) => id !== studentId)
-      : [...selected, studentId]);
+    setStudentIds((selected) => {
+      if (selected.includes(studentId)) return selected.filter((id) => id !== studentId);
+      if (selected.length >= 500) {
+        toast({ title: "Course assignment limit reached", description: "A course can be assigned to no more than 500 individual students.", variant: "destructive" });
+        return selected;
+      }
+      return [...selected, studentId];
+    });
   };
 
   const toggleClass = (classId: string) => {
@@ -587,18 +681,22 @@ export default function SchoolLearningPage() {
     });
   };
 
+  const selectLesson = (lessonId: string) => {
+    setSelectedLessonId(lessonId);
+    setQuizAnswers({});
+    setQuizResult(null);
+  };
+
   const importCourseRosterCsv = async (file: File) => {
     if (file.size > 1_000_000) throw new Error("Roster CSV must be 1 MB or smaller.");
     const parsed = parseSchoolClassRosterCsv(await file.text());
-    const studentsByEmail = new Map((eligibleStudents.data ?? []).map((student) => [student.email.toLowerCase(), student]));
-    const unmatchedEmails: string[] = [];
-    const matchedIds = parsed.emails
-      .map((email) => {
-        const student = studentsByEmail.get(email);
-        if (!student) unmatchedEmails.push(email);
-        return student?.userId;
-      })
-      .filter((userId): userId is string => !!userId);
+    const matchedStudents: EligibleStudent[] = await apiRequest(
+      "POST",
+      `/api/schools/${selectedSchoolId}/learning/students/lookup`,
+      { emails: parsed.emails },
+    );
+    const matchedIds = matchedStudents.map((student) => student.userId);
+    const unmatchedEmails = parsed.emails.length - matchedStudents.length;
     const nextRosterIds = Array.from(new Set([...rosterStudentIds, ...matchedIds]));
     if (nextRosterIds.length > 500) {
       setRosterCsvSummary("A course roster can contain no more than 500 students. Remove some selections before importing this CSV.");
@@ -607,8 +705,7 @@ export default function SchoolLearningPage() {
     setRosterStudentIds(nextRosterIds);
     setRosterCsvSummary(
       `${matchedIds.length} eligible student${matchedIds.length === 1 ? "" : "s"} selected; `
-      + `${unmatchedEmails.length} unmatched or ineligible email${unmatchedEmails.length === 1 ? "" : "s"}`
-      + `${unmatchedEmails.length ? ` (${unmatchedEmails.slice(0, 10).join(", ")}${unmatchedEmails.length > 10 ? ", …" : ""})` : ""}; `
+      + `${unmatchedEmails} unmatched or ineligible email${unmatchedEmails === 1 ? "" : "s"}; `
       + `${parsed.invalidRows} invalid row${parsed.invalidRows === 1 ? "" : "s"}. Save the assignments to apply changes.`,
     );
   };
@@ -961,19 +1058,67 @@ export default function SchoolLearningPage() {
 
                   <fieldset className="space-y-2">
                     <legend className="text-sm font-semibold">Assign to individual students (optional)</legend>
+                    <label className="grid gap-2 text-sm font-medium">
+                      Search eligible students
+                      <Input
+                        value={studentSearch}
+                        onChange={(event) => {
+                          setStudentSearch(event.currentTarget.value);
+                          setStudentPage(0);
+                        }}
+                        placeholder="Search by name or email"
+                      />
+                    </label>
+                    <p className="text-xs text-muted-foreground">
+                      {studentIds.length} selected · {eligibleStudents.data?.total ?? 0} eligible students
+                    </p>
                     {eligibleStudents.isLoading && <p className="text-sm text-muted-foreground">Loading eligible students…</p>}
                     {eligibleStudents.error && <p className="text-sm text-destructive">{getSchoolApiErrorMessage(eligibleStudents.error)}</p>}
-                    {!eligibleStudents.isLoading && !eligibleStudents.error && !eligibleStudents.data?.length && (
-                      <p className="text-sm text-muted-foreground">No eligible students yet. Add members and assign student seats in My schools first.</p>
+                    {!eligibleStudents.isLoading && !eligibleStudents.error && eligibleStudents.data?.total === 0 && (
+                      <p className="text-sm text-muted-foreground">
+                        {studentSearch.trim()
+                          ? "No eligible students match that search."
+                          : "No eligible students yet. Add members and assign student seats in My schools first."}
+                      </p>
                     )}
                     <div className="grid gap-2 sm:grid-cols-2">
-                      {eligibleStudents.data?.map((student) => (
+                      {eligibleStudentRows.map((student) => (
                         <label key={student.userId} className="flex items-center gap-2 rounded-md border p-3 text-sm">
-                          <input type="checkbox" checked={studentIds.includes(student.userId)} onChange={() => toggleStudent(student.userId)} />
-                          {student.fullName}
+                          <input
+                            type="checkbox"
+                            checked={studentIds.includes(student.userId)}
+                            disabled={!studentIds.includes(student.userId) && studentIds.length >= 500}
+                            onChange={() => toggleStudent(student.userId)}
+                          />
+                          <span className="min-w-0">
+                            <span className="block truncate">{student.fullName}</span>
+                            <span className="block truncate text-xs text-muted-foreground">{student.email}</span>
+                          </span>
                         </label>
                       ))}
                     </div>
+                    {!!eligibleStudents.data?.total && (
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="text-xs text-muted-foreground">
+                          Showing {eligibleStudents.data.offset + 1}–
+                          {Math.min(eligibleStudents.data.offset + STUDENT_PICKER_PAGE_SIZE, eligibleStudents.data.total)} of {eligibleStudents.data.total}
+                        </p>
+                        <div className="flex gap-2">
+                          <Button type="button" size="sm" variant="outline" disabled={pickerDisplayPage === 0 || eligibleStudents.isFetching} onClick={() => setStudentPage(pickerDisplayPage - 1)}>
+                            Previous
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={(pickerDisplayPage + 1) * STUDENT_PICKER_PAGE_SIZE >= eligibleStudents.data.total || eligibleStudents.isFetching}
+                            onClick={() => setStudentPage(pickerDisplayPage + 1)}
+                          >
+                            Next
+                          </Button>
+                        </div>
+                      </div>
+                    )}
                   </fieldset>
                   <fieldset className="space-y-2">
                     <legend className="text-sm font-semibold">Assign to classes (optional)</legend>
@@ -1017,39 +1162,102 @@ export default function SchoolLearningPage() {
                 <BookOpen className="mx-auto mb-3 h-8 w-8" />
                 {isSchoolStaff
                   ? "No private courses are available. An active School Pro term is required to create them."
-                  : "Your school has not assigned any private courses to you yet."}
+                  : "Your school has not published any private courses yet."}
               </CardContent></Card>
             )}
 
             {!!courses.data?.length && (
-              <div className="grid gap-5 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.4fr)]">
+              <div className={isSchoolStaff ? "grid gap-5 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.4fr)]" : "space-y-5"}>
                 <Card>
-                  <CardHeader><CardTitle>Your school courses</CardTitle></CardHeader>
-                  <CardContent className="space-y-2">
-                    {courses.data.map((course) => (
-                      <Button
-                        key={course.id}
-                        type="button"
-                        variant={selectedCourseId === course.id ? "secondary" : "outline"}
-                        className="h-auto w-full justify-start whitespace-normal py-3 text-left"
-                        onClick={() => {
-                          setSelectedCourseId(course.id);
-                          setSelectedLessonId("");
-                          setEditingCourse(false);
-                          setModuleEditDraft(null);
-                        }}
-                      >
-                        <span>
-                          <span className="block font-semibold">{course.title}</span>
-                          <span className="mt-1 block text-xs font-normal opacity-80">{course.description}</span>
-                          {course.status === "archived" && <span className="mt-1 block text-xs font-semibold">Archived</span>}
-                        </span>
-                      </Button>
-                    ))}
+                  <CardHeader>
+                    <CardTitle>{isSchoolStaff ? "Private courses" : "Courses for schools"}</CardTitle>
+                    {!isSchoolStaff && <CardDescription>Request access to school courses. Your school administrator reviews each request.</CardDescription>}
+                  </CardHeader>
+                  <CardContent className={isSchoolStaff ? "space-y-2" : "grid gap-5 sm:grid-cols-2"}>
+                    {isSchoolStaff
+                      ? courses.data.map((course) => (
+                        <Button
+                          key={course.id}
+                          type="button"
+                          variant={selectedCourseId === course.id ? "secondary" : "outline"}
+                          className="h-auto w-full justify-start whitespace-normal py-3 text-left"
+                          onClick={() => {
+                            setSelectedCourseId(course.id);
+                            setSelectedLessonId("");
+                            setEditingCourse(false);
+                            setModuleEditDraft(null);
+                          }}
+                        >
+                          <span>
+                            <span className="block font-semibold">{course.title}</span>
+                            <span className="mt-1 block text-xs font-normal opacity-80">{course.description}</span>
+                            {course.status === "archived" && <span className="mt-1 block text-xs font-semibold">Archived</span>}
+                          </span>
+                        </Button>
+                      ))
+                      : courses.data.map((course) => {
+                        const access = course.student_access ?? "available";
+                        const accessLabel = access === "assigned"
+                          ? "Assigned"
+                          : access === "pending"
+                            ? "Request pending"
+                            : access === "seat_required"
+                              ? "Student seat required"
+                              : "Available to request";
+                        return (
+                          <Card key={course.id} className="overflow-hidden border-card-border transition-all hover-elevate">
+                            <div className="relative flex aspect-video items-center justify-center bg-gradient-to-br from-primary/20 to-accent/20">
+                              <BookOpen className="h-12 w-12 text-primary/70" aria-hidden="true" />
+                              <Badge variant={access === "assigned" ? "secondary" : "outline"} className="absolute right-3 top-3 bg-background/90">
+                                {accessLabel}
+                              </Badge>
+                            </div>
+                            <CardHeader className="pb-3">
+                              <CardTitle className="text-xl">{course.title}</CardTitle>
+                              <CardDescription className="line-clamp-3 text-sm leading-relaxed">{course.description}</CardDescription>
+                              {course.status === "archived" && (
+                                <p className="text-xs text-muted-foreground">Archived — existing course access may remain available during its grace period.</p>
+                              )}
+                            </CardHeader>
+                            <CardFooter className="flex-col items-stretch gap-2 pt-3">
+                              {access === "assigned" ? (
+                                <Button
+                                  type="button"
+                                  className="w-full gap-2"
+                                  onClick={() => {
+                                    setSelectedCourseId(course.id);
+                                    setSelectedLessonId("");
+                                  }}
+                                >
+                                  <BookOpen className="h-4 w-4" />
+                                  {selectedCourseId === course.id ? "Continue learning" : "Open course"}
+                                </Button>
+                              ) : access === "pending" ? (
+                                <Button type="button" className="w-full" variant="outline" disabled>Request pending</Button>
+                              ) : access === "seat_required" ? (
+                                <>
+                                  <Button type="button" className="w-full" variant="outline" disabled>Student seat required</Button>
+                                  <p className="text-xs text-muted-foreground">Ask your school administrator to assign your school-funded student seat first.</p>
+                                </>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  className="w-full"
+                                  variant="outline"
+                                  disabled={requestCourseAccess.isPending}
+                                  onClick={() => requestCourseAccess.mutate(course.id)}
+                                >
+                                  {requestCourseAccess.isPending ? "Sending request…" : "Request access"}
+                                </Button>
+                              )}
+                            </CardFooter>
+                          </Card>
+                        );
+                      })}
                   </CardContent>
                 </Card>
 
-                <Card>
+                {(isSchoolStaff || !!selectedCourseId) && <Card>
                   <CardHeader>
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
@@ -1116,7 +1324,10 @@ export default function SchoolLearningPage() {
                                 <Input
                                   id="course-roster-search"
                                   value={rosterSearch}
-                                  onChange={(event) => setRosterSearch(event.currentTarget.value)}
+                                  onChange={(event) => {
+                                    setRosterSearch(event.currentTarget.value);
+                                    setRosterPage(0);
+                                  }}
                                   placeholder="Search by name or email"
                                 />
                               </div>
@@ -1146,14 +1357,14 @@ export default function SchoolLearningPage() {
                             </div>
                             {rosterCsvSummary && <p role="status" className="text-sm text-muted-foreground">{rosterCsvSummary}</p>}
                             <div className="flex flex-wrap items-center gap-3">
-                              <Button type="button" disabled={updateRoster.isPending || eligibleStudents.isLoading} onClick={() => updateRoster.mutate()}>
+                              <Button type="button" disabled={updateRoster.isPending} onClick={() => updateRoster.mutate()}>
                                 {updateRoster.isPending ? "Saving assignments…" : "Save student assignments"}
                               </Button>
                               <p className="text-sm text-muted-foreground">{rosterStudentIds.length} students selected</p>
                             </div>
                             {eligibleStudents.isLoading && <p className="text-sm text-muted-foreground">Loading eligible students…</p>}
                             {eligibleStudents.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(eligibleStudents.error)}</p>}
-                            {!eligibleStudents.isLoading && !eligibleStudents.error && !eligibleStudents.data?.length && (
+                            {!eligibleStudents.isLoading && !eligibleStudents.error && eligibleStudents.data?.total === 0 && !rosterSearch.trim() && (
                               <div className="space-y-2">
                                 <p className="text-sm text-muted-foreground">No eligible students are available yet. Add students as school members and assign their school-funded student seats first.</p>
                                 {selectedSchool?.role === "school_admin" && (
@@ -1163,11 +1374,11 @@ export default function SchoolLearningPage() {
                                 )}
                               </div>
                             )}
-                            {!eligibleStudents.isLoading && !eligibleStudents.error && !!eligibleStudents.data?.length && filteredEligibleStudents.length === 0 && (
+                            {!eligibleStudents.isLoading && !eligibleStudents.error && eligibleStudents.data?.total === 0 && !!rosterSearch.trim() && (
                               <p className="text-sm text-muted-foreground">No students match that search.</p>
                             )}
                             <div className="grid max-h-80 gap-2 overflow-y-auto sm:grid-cols-2">
-                              {filteredEligibleStudents.map((student) => (
+                              {eligibleStudentRows.map((student) => (
                                 <label key={student.userId} className="flex items-center gap-2 rounded-md border p-3 text-sm">
                                   <input
                                     type="checkbox"
@@ -1182,8 +1393,78 @@ export default function SchoolLearningPage() {
                                 </label>
                               ))}
                             </div>
+                            {!!eligibleStudents.data?.total && (
+                              <div className="flex items-center justify-between gap-3">
+                                <p className="text-xs text-muted-foreground">
+                                  Showing {eligibleStudents.data.offset + 1}–
+                                  {Math.min(eligibleStudents.data.offset + STUDENT_PICKER_PAGE_SIZE, eligibleStudents.data.total)} of {eligibleStudents.data.total}
+                                </p>
+                                <div className="flex gap-2">
+                                  <Button type="button" size="sm" variant="outline" disabled={pickerDisplayPage === 0 || eligibleStudents.isFetching} onClick={() => setRosterPage(pickerDisplayPage - 1)}>
+                                    Previous
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={(pickerDisplayPage + 1) * STUDENT_PICKER_PAGE_SIZE >= eligibleStudents.data.total || eligibleStudents.isFetching}
+                                    onClick={() => setRosterPage(pickerDisplayPage + 1)}
+                                  >
+                                    Next
+                                  </Button>
+                                </div>
+                              </div>
+                            )}
                             <p className="text-xs text-muted-foreground">Removing a student from this roster retains read access for 28 days.</p>
                           </fieldset>
+                        )}
+                        {isSchoolAdmin && (
+                          <section className="space-y-3 rounded-lg border p-4">
+                            <div>
+                              <h3 className="font-semibold">Course access requests</h3>
+                              <p className="text-sm text-muted-foreground">
+                                Approving adds the student to this course roster. It does not assign a school seat; the student must already have an active seat.
+                              </p>
+                              {courseDetail.data.course.status === "archived" && (
+                                <p className="text-sm text-amber-700 dark:text-amber-400">Restore this course before approving requests. You can still decline them.</p>
+                              )}
+                            </div>
+                            {courseAccessRequests.isLoading && <p className="text-sm text-muted-foreground">Loading requests…</p>}
+                            {courseAccessRequests.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(courseAccessRequests.error)}</p>}
+                            {!courseAccessRequests.isLoading && !courseAccessRequests.error && !courseAccessRequests.data?.length && (
+                              <p className="text-sm text-muted-foreground">There are no pending requests for this course.</p>
+                            )}
+                            <div className="space-y-2">
+                              {courseAccessRequests.data?.map((request) => (
+                                <div key={request.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3">
+                                  <div className="min-w-0">
+                                    <p className="font-medium">{request.student_name}</p>
+                                    <p className="truncate text-sm text-muted-foreground">{request.student_email}</p>
+                                    <p className="text-xs text-muted-foreground">Requested {new Date(request.requested_at).toLocaleDateString()}</p>
+                                  </div>
+                                  <div className="flex gap-2">
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      disabled={reviewCourseAccessRequest.isPending || courseDetail.data?.course.status !== "published"}
+                                      onClick={() => reviewCourseAccessRequest.mutate({ requestId: request.id, decision: "approve" })}
+                                    >
+                                      Approve
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={reviewCourseAccessRequest.isPending}
+                                      onClick={() => reviewCourseAccessRequest.mutate({ requestId: request.id, decision: "deny" })}
+                                    >
+                                      Decline
+                                    </Button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </section>
                         )}
                         {isSchoolStaff && (
                           <fieldset className="space-y-3 rounded-lg border p-4">
@@ -1256,7 +1537,7 @@ export default function SchoolLearningPage() {
                           </section>
                         )}
                         <nav aria-label="Course lessons" className="space-y-3">
-                          {courseDetail.data.modules.filter((module) => !module.parent_module_id).map((module) => (
+                          {courseRootModules.map((module) => (
                             <div key={module.id} className="space-y-2">
                               <div className="flex flex-wrap items-center justify-between gap-2">
                                 <h3 className="font-semibold">{module.sort_order}. {module.title}</h3>
@@ -1283,9 +1564,9 @@ export default function SchoolLearningPage() {
                                   </div>
                                 )}
                               </div>
-                              {courseDetail.data!.modules.filter((lesson) => lesson.parent_module_id === module.id).map((lesson) => (
+                              {lessonModules.filter((lesson) => lesson.parent_module_id === module.id).map((lesson) => (
                                 <div key={lesson.id} className="flex items-center gap-2">
-                                  <Button type="button" variant={activeLesson?.id === lesson.id ? "secondary" : "ghost"} className="flex-1 justify-start text-left" onClick={() => setSelectedLessonId(lesson.id)}>
+                                  <Button type="button" variant={activeLesson?.id === lesson.id ? "secondary" : "ghost"} className="flex-1 justify-start text-left" onClick={() => selectLesson(lesson.id)}>
                                     {lesson.sort_order}. {lesson.title}
                                   </Button>
                                   {isSchoolStaff && (
@@ -1610,12 +1891,32 @@ export default function SchoolLearningPage() {
                                 )}
                               </section>
                             )}
+                            <nav aria-label="Lesson navigation" className="no-print flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                disabled={!previousLesson}
+                                onClick={() => previousLesson && selectLesson(previousLesson.id)}
+                              >
+                                <ArrowLeft className="mr-2 h-4 w-4" />Previous lesson
+                              </Button>
+                              <p className="text-sm text-muted-foreground" aria-live="polite">
+                                Lesson {activeLessonIndex + 1} of {lessonModules.length}
+                              </p>
+                              <Button
+                                type="button"
+                                disabled={!nextLesson}
+                                onClick={() => nextLesson && selectLesson(nextLesson.id)}
+                              >
+                                Next lesson<ArrowRight className="ml-2 h-4 w-4" />
+                              </Button>
+                            </nav>
                           </article>
                         )}
                       </div>
                     )}
                   </CardContent>
-                </Card>
+                </Card>}
               </div>
             )}
               </>

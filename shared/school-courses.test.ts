@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import {
   schoolPrivateCourseCreateSchema,
   schoolPrivateCourseClassTargetsSchema,
+  schoolCourseAccessRequestReviewSchema,
+  schoolCourseStudentLookupSchema,
+  schoolCourseStudentSearchSchema,
   schoolPrivateCourseQuizSaveSchema,
   schoolPrivateCourseQuizSubmissionSchema,
   schoolPrivateCourseModuleUpdateSchema,
@@ -113,6 +116,21 @@ describe("school private course input", () => {
     assert.equal(schoolPrivateCourseModuleUpdateSchema.safeParse({}).success, false);
     assert.equal(schoolPrivateCourseRosterSchema.safeParse({ studentIds: [studentId, studentId] }).success, false);
     assert.equal(schoolPrivateCourseRosterSchema.safeParse({ studentIds: [] }).success, true);
+  });
+
+  it("validates paginated eligible-student searches and exact-email CSV lookups", () => {
+    assert.deepEqual(schoolCourseStudentSearchSchema.parse({}), {
+      search: "",
+      offset: 0,
+      limit: 25,
+    });
+    assert.equal(schoolCourseStudentSearchSchema.safeParse({ search: "  Ada  ", offset: "25", limit: "50" }).success, true);
+    assert.equal(schoolCourseStudentSearchSchema.safeParse({ offset: "-1" }).success, false);
+    assert.equal(schoolCourseStudentSearchSchema.safeParse({ limit: "51" }).success, false);
+    assert.equal(schoolCourseStudentLookupSchema.safeParse({ emails: ["learner@example.com"] }).success, true);
+    assert.equal(schoolCourseStudentLookupSchema.safeParse({ emails: ["not-an-email"] }).success, false);
+    assert.equal(schoolCourseAccessRequestReviewSchema.safeParse({ decision: "approve" }).success, true);
+    assert.equal(schoolCourseAccessRequestReviewSchema.safeParse({ decision: "pending" }).success, false);
   });
 
   it("validates private-course quiz questions and answer submissions", () => {

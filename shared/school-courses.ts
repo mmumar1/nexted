@@ -65,6 +65,20 @@ export const schoolPrivateCourseRosterSchema = z.object({
   }
 });
 
+export const schoolCourseStudentSearchSchema = z.object({
+  search: z.string().trim().max(100).default(""),
+  offset: z.coerce.number().int().min(0).max(1_000_000).default(0),
+  limit: z.coerce.number().int().min(1).max(50).default(25),
+});
+
+export const schoolCourseStudentLookupSchema = z.object({
+  emails: z.array(z.string().trim().email().max(320)).max(5_000),
+});
+
+export const schoolCourseAccessRequestReviewSchema = z.object({
+  decision: z.enum(["approve", "deny"]),
+});
+
 export const schoolPrivateCourseClassTargetsSchema = z.object({
   classIds: z.array(z.string().uuid()).max(200),
 }).superRefine(({ classIds }, context) => {
@@ -201,6 +215,26 @@ export interface SchoolPrivateCourseSummary {
   created_by: string;
   created_at: string;
   updated_at: string;
+  student_access?: "assigned" | "pending" | "available" | "seat_required";
+}
+
+export interface SchoolPrivateCourseAccessRequest {
+  id: string;
+  student_id: string;
+  requested_at: string;
+  student_name: string;
+  student_email: string;
+}
+
+export interface SchoolCourseStudentPage {
+  students: Array<{
+    userId: string;
+    fullName: string;
+    email: string;
+  }>;
+  total: number;
+  offset: number;
+  limit: number;
 }
 
 export interface SchoolPrivateCourseModule {

@@ -38,6 +38,9 @@ import {
   OFFLINE_LESSON_VALIDITY_SECONDS,
 } from "../shared/offline-lessons.js";
 import {
+  schoolCourseAccessRequestReviewSchema,
+  schoolCourseStudentLookupSchema,
+  schoolCourseStudentSearchSchema,
   schoolPrivateCourseCreateSchema,
   schoolPrivateCourseClassTargetsSchema,
   schoolPrivateCourseModuleUpdateSchema,
@@ -577,13 +580,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
     if (!hasActiveGrant) return directGrace || classGrace;
     if (courseData.status === "archived") return true;
 
-    const [membership, seats, currentEntitlement] = await Promise.all([
+    const [membership, seat, currentEntitlement] = await Promise.all([
       storage.getSchoolMembership(schoolId, studentId),
-      storage.getSchoolSeatAssignments(schoolId),
+      client.from("school_seat_assignments")
+        .select("user_id")
+        .eq("school_id", schoolId)
+        .eq("user_id", studentId)
+        .eq("role", "student")
+        .eq("status", "active")
+        .maybeSingle(),
       storage.getActiveSchoolEntitlement(schoolId),
     ]);
+    if (seat.error) throw new Error(seat.error.message);
     if (!membership || membership.role !== "student") return false;
-    if (!seats.some((seat) => seat.userId === studentId && seat.role === "student")) return false;
+    if (!seat.data) return false;
     if (currentEntitlement) return currentEntitlement.plan === "pro";
 
     const { data: previousEntitlement, error: entitlementError } = await client
@@ -683,6 +693,61 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Could not load eligible school course students:", error);
       return res.status(500).json({ error: "Could not load eligible students" });
+    }
+  });
+
+  app.get("/api/schools/:schoolId/learning/students/search", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    const schoolId = schoolIdSchema.safeParse(req.params.schoolId);
+    const input = schoolCourseStudentSearchSchema.safeParse({
+      search: req.query.search ?? "",
+      offset: req.query.offset ?? "0",
+      limit: req.query.limit ?? "25",
+    });
+    if (!schoolId.success) return res.status(400).json({ error: "Invalid school ID" });
+    if (!input.success) return res.status(400).json({ error: input.error.errors });
+
+    try {
+      if (!(await requireSchoolCourseStaff(schoolId.data, requester.id, res))) return;
+      const { data, error } = await createSupabaseAdminClient().rpc("search_school_course_eligible_students", {
+        p_school_id: schoolId.data,
+        p_search: input.data.search,
+        p_offset: input.data.offset,
+        p_limit: input.data.limit,
+      });
+      if (error) throw new Error(error.message);
+      return res.json(data);
+    } catch (error) {
+      console.error("Could not search eligible school course students:", error);
+      return res.status(500).json({ error: "Could not search eligible students" });
+    }
+  });
+
+  app.post("/api/schools/:schoolId/learning/students/lookup", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    const schoolId = schoolIdSchema.safeParse(req.params.schoolId);
+    const input = schoolCourseStudentLookupSchema.safeParse(req.body);
+    if (!schoolId.success) return res.status(400).json({ error: "Invalid school ID" });
+    if (!input.success) return res.status(400).json({ error: input.error.errors });
+
+    try {
+      if (!(await requireSchoolCourseStaff(schoolId.data, requester.id, res))) return;
+      const { data, error } = await createSupabaseAdminClient().rpc("lookup_school_course_eligible_students", {
+        p_school_id: schoolId.data,
+        p_emails: Array.from(new Set(input.data.emails.map((email) => email.toLowerCase()))),
+      });
+      if (error) throw new Error(error.message);
+      const rows: Array<{ user_id: string; full_name: string; email: string }> = data ?? [];
+      return res.json(rows.map((row) => ({
+        userId: row.user_id,
+        fullName: row.full_name,
+        email: row.email,
+      })));
+    } catch (error) {
+      console.error("Could not match eligible school course students:", error);
+      return res.status(500).json({ error: "Could not match eligible students" });
     }
   });
 
@@ -1381,36 +1446,199 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.json(data ?? []);
       }
 
-      const [rosterRows, classRosterRows] = await Promise.all([
+      if (!membership || membership.role !== "student") {
+        return res.status(403).json({ error: "Active student school membership required" });
+      }
+
+      const [rosterRows, classRosterRows, entitlement, seat] = await Promise.all([
         client.from("school_private_course_rosters").select("course_id").eq("student_id", requester.id),
         client.from("school_private_course_class_rosters").select("course_id").eq("student_id", requester.id),
+        storage.getActiveSchoolEntitlement(schoolId.data),
+        client.from("school_seat_assignments")
+          .select("user_id")
+          .eq("school_id", schoolId.data)
+          .eq("user_id", requester.id)
+          .eq("role", "student")
+          .eq("status", "active")
+          .maybeSingle(),
       ]);
       if (rosterRows.error) throw new Error(rosterRows.error.message);
       if (classRosterRows.error) throw new Error(classRosterRows.error.message);
-      const courseIds = Array.from(new Set([
+      if (seat.error) throw new Error(seat.error.message);
+      const existingCourseIds = new Set([
         ...(rosterRows.data ?? []).map((row) => row.course_id),
         ...(classRosterRows.data ?? []).map((row) => row.course_id),
-      ]));
-      if (!courseIds.length) return res.json([]);
+      ]);
+      const hasActiveStudentSeat = !!seat.data;
 
       const { data: courses, error: coursesError } = await client
         .from("school_private_courses")
         .select("id,school_id,title,description,status,created_by,created_at,updated_at")
         .eq("school_id", schoolId.data)
-        .in("id", courseIds)
         .order("created_at", { ascending: false });
       if (coursesError) throw new Error(coursesError.message);
 
-      const accessibleCourses = [];
-      for (const course of courses ?? []) {
-        if (await canStudentReadSchoolCourse(schoolId.data, course.id, requester.id)) {
-          accessibleCourses.push(course);
-        }
-      }
-      return res.json(accessibleCourses);
+      const pendingRequests = await client
+        .from("school_private_course_access_requests")
+        .select("course_id")
+        .eq("student_id", requester.id)
+        .eq("status", "pending");
+      if (pendingRequests.error) throw new Error(pendingRequests.error.message);
+      const pendingCourseIds = new Set((pendingRequests.data ?? []).map((request) => request.course_id));
+      const canRequestCourses = entitlement?.plan === "pro";
+      const courseIdsToCheck = (courses ?? [])
+        .filter((course) => existingCourseIds.has(course.id))
+        .map((course) => course.id);
+      const accessResults = await Promise.all(courseIdsToCheck.map(async (courseId) => ({
+        courseId,
+        accessible: await canStudentReadSchoolCourse(schoolId.data, courseId, requester.id),
+      })));
+      const accessibleCourseIds = new Set(accessResults
+        .filter((result) => result.accessible)
+        .map((result) => result.courseId));
+      const studentCourses = (courses ?? []).map((course) => {
+        const hasPendingRequest = pendingCourseIds.has(course.id);
+        const accessible = accessibleCourseIds.has(course.id);
+        if (course.status !== "published" && !accessible && !hasPendingRequest) return null;
+        if (!accessible && !canRequestCourses && !hasPendingRequest) return null;
+        return {
+          ...course,
+          student_access: accessible
+            ? "assigned" as const
+            : hasPendingRequest
+              ? "pending" as const
+              : hasActiveStudentSeat
+                ? "available" as const
+                : "seat_required" as const,
+        };
+      });
+      return res.json(studentCourses.filter((course) => course !== null));
     } catch (error) {
       console.error("Could not load school private courses:", error);
       return res.status(500).json({ error: "Could not load school courses" });
+    }
+  });
+
+  app.post("/api/schools/:schoolId/learning/courses/:courseId/access-requests", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    const schoolId = schoolIdSchema.safeParse(req.params.schoolId);
+    const courseId = z.string().uuid().safeParse(req.params.courseId);
+    if (!schoolId.success || !courseId.success) return res.status(400).json({ error: "Invalid school or course ID" });
+
+    try {
+      const membership = await storage.getSchoolMembership(schoolId.data, requester.id);
+      if (!membership || membership.role !== "student") {
+        return res.status(403).json({ error: "Active student school membership required" });
+      }
+      const { data, error } = await createSupabaseAdminClient().rpc("request_school_private_course_access", {
+        p_school_id: schoolId.data,
+        p_course_id: courseId.data,
+        p_student_id: requester.id,
+      });
+      if (error) {
+        if (/already pending|already have access|duplicate key/i.test(error.message)) return res.status(409).json({ error: error.message });
+        if (/published school course not found/i.test(error.message)) return res.status(404).json({ error: error.message });
+        if (/student school membership|student seat/i.test(error.message)) return res.status(409).json({ error: error.message });
+        if (/School Pro term|required|School not found or active/i.test(error.message)) return res.status(403).json({ error: error.message });
+        throw new Error(error.message);
+      }
+      return res.status(201).json(data);
+    } catch (error) {
+      console.error("Could not request school course access:", error);
+      return res.status(500).json({ error: "Could not request school course access" });
+    }
+  });
+
+  app.get("/api/schools/:schoolId/learning/courses/:courseId/access-requests", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    const schoolId = schoolIdSchema.safeParse(req.params.schoolId);
+    const courseId = z.string().uuid().safeParse(req.params.courseId);
+    if (!schoolId.success || !courseId.success) return res.status(400).json({ error: "Invalid school or course ID" });
+
+    try {
+      const access = await requireSchoolCourseStaff(schoolId.data, requester.id, res);
+      if (!access) return;
+      if (access.role !== "school_admin") {
+        return res.status(403).json({ error: "School administrator access required" });
+      }
+      const client = createSupabaseAdminClient();
+      const { data: course, error: courseError } = await client
+        .from("school_private_courses")
+        .select("id")
+        .eq("id", courseId.data)
+        .eq("school_id", schoolId.data)
+        .maybeSingle();
+      if (courseError) throw new Error(courseError.message);
+      if (!course) return res.status(404).json({ error: "School course not found" });
+
+      const { data: requests, error: requestError } = await client
+        .from("school_private_course_access_requests")
+        .select("id,student_id,requested_at")
+        .eq("course_id", courseId.data)
+        .eq("status", "pending")
+        .order("requested_at", { ascending: true });
+      if (requestError) throw new Error(requestError.message);
+      if (!requests?.length) return res.json([]);
+
+      const { data: profiles, error: profilesError } = await client
+        .from("profiles")
+        .select("id,full_name,email")
+        .in("id", requests.map((request) => request.student_id));
+      if (profilesError) throw new Error(profilesError.message);
+      const profilesById = new Map((profiles ?? []).map((profile) => [profile.id, profile]));
+      return res.json(requests.map((request) => {
+        const student = profilesById.get(request.student_id);
+        return {
+          ...request,
+          student_name: student?.full_name ?? "Student",
+          student_email: student?.email ?? "",
+        };
+      }));
+    } catch (error) {
+      console.error("Could not load school course access requests:", error);
+      return res.status(500).json({ error: "Could not load course access requests" });
+    }
+  });
+
+  app.post("/api/schools/:schoolId/learning/courses/:courseId/access-requests/:requestId/review", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    const schoolId = schoolIdSchema.safeParse(req.params.schoolId);
+    const courseId = z.string().uuid().safeParse(req.params.courseId);
+    const requestId = z.string().uuid().safeParse(req.params.requestId);
+    const input = schoolCourseAccessRequestReviewSchema.safeParse(req.body);
+    if (!schoolId.success || !courseId.success || !requestId.success) {
+      return res.status(400).json({ error: "Invalid school, course, or request ID" });
+    }
+    if (!input.success) return res.status(400).json({ error: input.error.errors });
+
+    try {
+      const access = await requireSchoolCourseStaff(schoolId.data, requester.id, res);
+      if (!access) return;
+      if (access.role !== "school_admin") {
+        return res.status(403).json({ error: "School administrator access required" });
+      }
+      const { error } = await createSupabaseAdminClient().rpc("review_school_private_course_access_request", {
+        p_school_id: schoolId.data,
+        p_course_id: courseId.data,
+        p_request_id: requestId.data,
+        p_actor_id: requester.id,
+        p_decision: input.data.decision,
+      });
+      if (error) {
+        if (/request not found|school course not found/i.test(error.message)) return res.status(404).json({ error: error.message });
+        if (/already been reviewed|membership and seat must remain active|restore the course|roster limit has been reached/i.test(error.message)) {
+          return res.status(409).json({ error: error.message });
+        }
+        if (/School Pro term|required|School not found or active/i.test(error.message)) return res.status(403).json({ error: error.message });
+        throw new Error(error.message);
+      }
+      return res.json({ reviewed: true });
+    } catch (error) {
+      console.error("Could not review school course access request:", error);
+      return res.status(500).json({ error: "Could not review course access request" });
     }
   });
 

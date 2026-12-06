@@ -250,6 +250,7 @@
     }
 
     .lesson-print-sheet figure,
+    .lesson-print-sheet .lesson-markdown-image,
     .lesson-print-block {
       break-inside: avoid;
     }

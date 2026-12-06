@@ -129,8 +129,9 @@ The AI Explainer is an optional learning aid, not the authority for course conte
 - [x] Add an inline quiz to the public lesson view when one is configured.
 - [x] Add a print/save action with print-only lesson content and wait for lesson images; report images that could not be loaded.
 - [x] Support descriptive alt text for separate module images and use Markdown image alt text in print captions.
-- [ ] Verify print pagination and PDF output in desktop browsers and mobile Chrome/Safari, including long lessons and multiple/failed images.
-- [ ] Apply the module image-alt database migration before deploying.
+- [x] Verify Chromium print-media layout at desktop and mobile-sized viewports with a long lesson, available images, captions, and a failed-image case.
+- [x] Apply the module image-alt database migration before deploying.
+- [ ] Verify native PDF output and pagination, plus the print/save menus in desktop Chrome and mobile Chrome/Safari on real devices.
 
 ### Stage 2: Offline lesson downloads
 

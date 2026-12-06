@@ -26,7 +26,7 @@ function MarkdownImage({ src, alt = "", enableLightbox = false }: ComponentProps
   );
 
   return (
-    <figure className="my-8 block w-full clear-both text-center">
+    <span className="lesson-markdown-image my-8 block w-full clear-both text-center">
       {enableLightbox ? (
         <>
           <button
@@ -49,8 +49,8 @@ function MarkdownImage({ src, alt = "", enableLightbox = false }: ComponentProps
           </Dialog>
         </>
       ) : image}
-      {alt && <figcaption className="image-print-caption">{alt}</figcaption>}
-    </figure>
+      {alt && <span className="image-print-caption">{alt}</span>}
+    </span>
   );
 }
 

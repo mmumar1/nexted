@@ -130,8 +130,9 @@ The AI Explainer is an optional learning aid, not the authority for course conte
 - [x] Add a print/save action with print-only lesson content and wait for lesson images; report images that could not be loaded.
 - [x] Support descriptive alt text for separate module images and use Markdown image alt text in print captions.
 - [x] Verify Chromium print-media layout at desktop and mobile-sized viewports with a long lesson, available images, captions, and a failed-image case.
+- [x] Confirm the browser/device print flow can save the lesson as a PDF (user verified).
 - [x] Apply the module image-alt database migration before deploying.
-- [ ] Verify native PDF output and pagination, plus the print/save menus in desktop Chrome and mobile Chrome/Safari on real devices.
+- [ ] Verify long-PDF pagination and print/save menus across desktop Chrome and mobile Chrome/Safari on real devices.
 
 ### Stage 2: Offline lesson downloads
 

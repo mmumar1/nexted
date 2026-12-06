@@ -37,7 +37,7 @@ Use the existing saved lesson content as the source of truth. Improve its struct
 - A well-structured explanation with meaningful headings and readable paragraphs.
 - Accessible diagrams, examples, and other visual learning aids.
 - Key takeaways, sources, and optional practice material.
-- Existing flashcard blocks, with a focused review interaction that works on touch and keyboard.
+- Render reveal prompts and flashcards as portrait cards that flip to their explanation or answer when activated; support touch, keyboard, and flipping back.
 - The existing quiz flow where configured, with active assessment answers protected from AI disclosure.
 - Optional audio or translated text when an approved output is available.
 
@@ -50,7 +50,7 @@ Keep the full explanation available as text even when audio is offered. Provide 
 - Ensure screen readers announce the selected view and relevant loading or download status.
 - Support text resizing, reflow on narrow screens, sufficient contrast, and reduced motion.
 - Give informative images useful alternative text; mark decorative images as decorative. Provide a text equivalent for diagrams when their meaning is not conveyed by surrounding text.
-- Make flashcards usable without relying on color, hover, or a drag gesture.
+- Make reveal and flash cards usable without relying on color, hover, or a drag gesture; respect reduced-motion preferences.
 - Provide accessible audio controls and a transcript when generated audio is available. Do not autoplay audio.
 - Target WCAG 2.2 AA during design and testing; do not describe the product as conformant until it has been evaluated.
 
@@ -162,7 +162,7 @@ The AI Explainer is an optional learning aid, not the authority for course conte
 
 - A student can follow course → module → lesson navigation and see a complete text-first lesson without opening a video or AI view.
 - Existing module content, flashcards, quiz entry points, progress indicators, and access rules continue to work.
-- Lesson view switching and flashcards work with keyboard, screen reader, and touch at mobile and desktop sizes.
+- Lesson view switching and portrait reveal/flash cards work with keyboard, screen reader, and touch at mobile and desktop sizes.
 - A downloaded lesson opens with the device offline and reports its status and approximate size; removing it releases the local copy without deleting the server lesson.
 - A student can use the browser/device print flow to save the lesson as a PDF; the export contains its title, readable content, and available lesson images, and reports images that failed to load.
 - AI is clearly optional, labeled as generated, unavailable offline, access-checked on the server, and unable to expose provider credentials to the client.

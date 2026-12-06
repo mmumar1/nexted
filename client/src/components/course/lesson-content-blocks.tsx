@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, Download, Lightbulb, Link2, ListChecks, RotateCcw, Sparkles, Target, Trash2 } from "lucide-react";
+import { Download, Lightbulb, Link2, ListChecks, RotateCcw, Sparkles, Target, Trash2 } from "lucide-react";
 import type { LessonContentBlock } from "@shared/lesson-content";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -110,27 +110,23 @@ export function LessonContentBlocks({ blocks }: { blocks?: LessonContentBlock[] 
   if (!interactiveBlocks.length) return null;
 
   return (
-    <div className="mt-7 space-y-4" aria-label="Interactive lesson activities">
+    <section className="mt-7 grid justify-items-center gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-label="Interactive lesson activities">
       {interactiveBlocks.map((block, index) => block.type === "reveal" ? (
-        <details
+        <LessonFlipCard
           key={`reveal-${index}`}
-          className="group overflow-hidden rounded-xl border border-primary/20 bg-primary/[0.04] shadow-sm transition-colors open:bg-primary/[0.07]"
-        >
-          <summary className="flex cursor-pointer list-none items-center gap-3 p-4 font-semibold marker:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/10 text-primary">
-              <Lightbulb className="h-5 w-5" aria-hidden="true" />
-            </span>
-            <span className="flex-1">{block.title}</span>
-            <ChevronDown className="h-5 w-5 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden="true" />
-          </summary>
-          <div className="border-t border-primary/15 px-4 pb-4 pt-3 sm:pl-16">
-            <QuizMarkdownContent source={block.content} />
-          </div>
-        </details>
+          kind="reveal"
+          front={block.title}
+          back={<QuizMarkdownContent source={block.content} />}
+        />
       ) : (
-        <Flashcard key={`flashcard-${index}`} block={block} />
+        <LessonFlipCard
+          key={`flashcard-${index}`}
+          kind="flashcard"
+          front={block.front}
+          back={<p className="whitespace-pre-wrap">{block.back}</p>}
+        />
       ))}
-    </div>
+    </section>
   );
 }
 
@@ -194,29 +190,87 @@ export function LessonContentMetadata({
   );
 }
 
-function Flashcard({ block }: { block: Extract<LessonContentBlock, { type: "flashcard" }> }) {
-  const [showAnswer, setShowAnswer] = useState(false);
+function LessonFlipCard({
+  kind,
+  front,
+  back,
+}: {
+  kind: "reveal" | "flashcard";
+  front: string;
+  back: ReactNode;
+}) {
+  const [isFlipped, setIsFlipped] = useState(false);
+  const frontFaceRef = useRef<HTMLDivElement>(null);
+  const backFaceRef = useRef<HTMLDivElement>(null);
+  const frontButtonRef = useRef<HTMLButtonElement>(null);
+  const backButtonRef = useRef<HTMLButtonElement>(null);
+  const shouldMoveFocus = useRef(false);
+  const label = kind === "reveal" ? "Explanation card" : "Flashcard";
+  const Icon = kind === "reveal" ? Lightbulb : Sparkles;
+
+  useLayoutEffect(() => {
+    if (frontFaceRef.current) frontFaceRef.current.inert = isFlipped;
+    if (backFaceRef.current) backFaceRef.current.inert = !isFlipped;
+    if (shouldMoveFocus.current) {
+      (isFlipped ? backButtonRef : frontButtonRef).current?.focus({ preventScroll: true });
+      shouldMoveFocus.current = false;
+    }
+  }, [isFlipped]);
+
+  const flipTo = (flipped: boolean) => {
+    shouldMoveFocus.current = true;
+    setIsFlipped(flipped);
+  };
 
   return (
-    <section className="rounded-2xl border-2 border-secondary/35 bg-gradient-to-br from-secondary/10 via-card to-primary/5 p-4 shadow-sm sm:p-5">
-      <div className="mb-3 flex items-center justify-between gap-2 text-sm font-medium text-muted-foreground">
-        <span className="flex items-center gap-2"><Sparkles className="h-4 w-4 text-secondary" aria-hidden="true" /> Quick card</span>
-        <span>{showAnswer ? "Answer" : "Question"}</span>
+    <div className="lesson-flip-card" role="group" aria-label={label}>
+      <div className={`lesson-flip-card-inner${isFlipped ? " is-flipped" : ""}`}>
+        <div
+          ref={frontFaceRef}
+          className="lesson-flip-card-face flex items-center justify-center rounded-2xl border-2 border-primary/25 bg-gradient-to-br from-primary/10 via-card to-secondary/10 shadow-sm"
+          aria-hidden={isFlipped}
+        >
+          <button
+            ref={frontButtonRef}
+            type="button"
+            className="flex h-full w-full flex-col items-center justify-center gap-5 overflow-y-auto rounded-2xl p-6 text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            aria-label={`${label}: ${front}. Tap to reveal the other side.`}
+            onClick={() => flipTo(true)}
+          >
+            <span className="flex items-center gap-2 text-sm font-semibold uppercase tracking-wide text-primary">
+              <Icon className="h-5 w-5" aria-hidden="true" />
+              {kind === "reveal" ? "Tap to reveal" : "Flashcard"}
+            </span>
+            <span className="max-w-full whitespace-pre-wrap break-words text-xl font-semibold sm:text-2xl">{front}</span>
+            <span className="text-sm text-muted-foreground">Tap or press Enter to flip</span>
+          </button>
+        </div>
+        <div
+          ref={backFaceRef}
+          className="lesson-flip-card-face lesson-flip-card-back flex flex-col gap-4 rounded-2xl border-2 border-secondary/35 bg-gradient-to-br from-secondary/10 via-card to-primary/5 p-5 shadow-sm"
+          aria-hidden={!isFlipped}
+        >
+          <div className="flex items-center justify-between gap-2 text-sm font-semibold text-muted-foreground">
+            <span>{kind === "reveal" ? "Explanation" : "Answer"}</span>
+            <Icon className="h-5 w-5 shrink-0 text-secondary" aria-hidden="true" />
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto text-base leading-relaxed" aria-live="polite">
+            {back}
+          </div>
+          <Button
+            ref={backButtonRef}
+            type="button"
+            variant="outline"
+            className="w-full shrink-0 gap-2 bg-card"
+            aria-label={`Flip ${label.toLowerCase()} to the front`}
+            onClick={() => flipTo(false)}
+          >
+            <RotateCcw className="h-4 w-4" aria-hidden="true" />
+            Flip to front
+          </Button>
+        </div>
       </div>
-      <div className="flex min-h-28 items-center justify-center rounded-xl bg-card/80 px-5 py-6 text-center text-lg font-semibold shadow-inner sm:text-xl" aria-live="polite">
-        {showAnswer ? block.back : block.front}
-      </div>
-      <Button
-        type="button"
-        variant="outline"
-        className="mt-4 w-full gap-2 bg-card"
-        aria-pressed={showAnswer}
-        onClick={() => setShowAnswer((visible) => !visible)}
-      >
-        <RotateCcw className="h-4 w-4" aria-hidden="true" />
-        {showAnswer ? "Show question" : "Reveal answer"}
-      </Button>
-    </section>
+    </div>
   );
 }
 

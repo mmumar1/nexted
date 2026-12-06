@@ -177,6 +177,7 @@ create table public.modules (
   video_url text,
   video_urls text[] not null default '{}'::text[],
   image_url text,
+  image_alt text,
   parent_module_id uuid references public.modules(id) on delete set null,
   prerequisite_module_id uuid references public.modules(id) on delete set null,
   duration_minutes integer not null default 30,

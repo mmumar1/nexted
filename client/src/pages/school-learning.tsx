@@ -1,21 +1,28 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, ArrowLeft, BookOpen, CheckCircle2, Download, Pencil, Plus, School, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, BookOpen, CheckCircle2, Pencil, Plus, School, Trash2 } from "lucide-react";
 import { Navbar } from "@/components/navbar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { LessonContentBlockEditor, LessonContentBlocks, LessonContentPrintSheet, printLessonAsPdf } from "@/components/course/lesson-content-blocks";
+import {
+  LessonContentBlockEditor,
+  LessonContentBlocks,
+  LessonContentMetadata,
+  LessonContentPrintSheet,
+  LessonPdfButton,
+} from "@/components/course/lesson-content-blocks";
 import { SchoolLearningResources } from "@/components/school/school-learning-resources";
 import { QuizMarkdownContent } from "@/components/quiz/quiz-markdown";
+import { LessonSpeechControls } from "@/components/course/lesson-speech-controls";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth-context";
 import { getSchoolAccessIssue, getSchoolApiErrorMessage } from "@/lib/school-errors";
 import { apiRequest } from "@/lib/queryClient";
-import type { LessonContentBlock } from "@shared/lesson-content";
+import { lessonContentForSpeech, type LessonContentBlock } from "@shared/lesson-content";
 import type { CourseImportPayload } from "@shared/course-import";
 import type { SchoolClass } from "@shared/school-classes";
 import type { SchoolWorkspace } from "@shared/schema";
@@ -1074,12 +1081,23 @@ export default function SchoolLearningPage() {
                                 {activeModule && <p className="text-sm text-muted-foreground">{activeModule.title}</p>}
                                 <h2 className="text-xl font-bold">{activeLesson.title}</h2>
                               </div>
-                              <Button type="button" variant="outline" className="no-print gap-2" onClick={printLessonAsPdf}>
-                                <Download className="h-4 w-4" />Print / save as PDF
-                              </Button>
+                              <LessonPdfButton label="Print / save as PDF" />
                             </div>
+                            <LessonContentMetadata
+                              blocks={activeLesson.content_blocks}
+                              placement="objective"
+                              idPrefix={`school-lesson-${activeLesson.id}`}
+                            />
+                            <LessonSpeechControls
+                              source={lessonContentForSpeech(activeLesson.content, activeLesson.content_blocks)}
+                            />
                             <QuizMarkdownContent source={activeLesson.content} enableImageLightbox />
                             <LessonContentBlocks blocks={activeLesson.content_blocks} />
+                            <LessonContentMetadata
+                              blocks={activeLesson.content_blocks}
+                              placement="supplementary"
+                              idPrefix={`school-lesson-${activeLesson.id}`}
+                            />
                             {!!activeLesson.video_urls?.length && (
                               <div className="no-print space-y-3">
                                 {activeLesson.video_urls.map((video) => (

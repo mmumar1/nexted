@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, BookOpenCheck, Download } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpenCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -12,7 +12,13 @@ import { normalizeYouTubeEmbedUrl } from "@/lib/video";
 import { getModuleDisplayLabel } from "@/lib/module-utils";
 import { QuizMarkdownContent } from "@/components/quiz/quiz-markdown";
 import { LessonSpeechControls } from "@/components/course/lesson-speech-controls";
-import { LessonContentBlocks, LessonContentPrintSheet, printLessonAsPdf } from "@/components/course/lesson-content-blocks";
+import { lessonContentForSpeech } from "@shared/lesson-content";
+import {
+  LessonContentBlocks,
+  LessonContentMetadata,
+  LessonContentPrintSheet,
+  LessonPdfButton,
+} from "@/components/course/lesson-content-blocks";
 import { InlineModuleQuiz } from "@/components/course/inline-module-quiz";
 import type { Module } from "@shared/schema";
 
@@ -68,14 +74,28 @@ export function ModuleContent({
 
       <div className="px-5 py-6 sm:px-7">
         <div className="mx-auto max-w-3xl">
-          <LessonSpeechControls source={module.content} />
+          <LessonContentMetadata
+            blocks={module.contentBlocks}
+            placement="objective"
+            idPrefix={`module-${module.id}`}
+          />
+          <LessonSpeechControls source={lessonContentForSpeech(module.content, module.contentBlocks)} />
           <section aria-label="Lesson explanation" className="lesson-reading-content">
             <QuizMarkdownContent source={module.content} enableImageLightbox size="base" />
             <LessonContentBlocks blocks={module.contentBlocks} />
           </section>
+          <LessonContentMetadata
+            blocks={module.contentBlocks}
+            placement="supplementary"
+            idPrefix={`module-${module.id}`}
+          />
 
           {module.imageUrl && (
-            <img src={module.imageUrl} alt="" className="mt-6 max-h-96 w-full rounded-md object-contain" />
+            <img
+              src={module.imageUrl}
+              alt={module.imageAlt ?? ""}
+              className="mt-6 max-h-96 w-full rounded-md object-contain"
+            />
           )}
 
           {videoEmbeds.length > 0 && (
@@ -112,10 +132,7 @@ export function ModuleContent({
           )}
 
           <div className="mt-8 flex flex-wrap gap-3 border-t pt-5">
-            <Button type="button" variant="outline" className="no-print gap-2" onClick={printLessonAsPdf}>
-              <Download className="h-4 w-4" />
-              Save lesson as PDF
-            </Button>
+            <LessonPdfButton />
             <p className="self-center text-sm text-muted-foreground">
               Use your device’s print menu to save or share a PDF.
             </p>
@@ -125,6 +142,8 @@ export function ModuleContent({
             content={module.content}
             blocks={module.contentBlocks}
             videos={module.videoUrls?.length ? module.videoUrls : module.videoUrl ? [module.videoUrl] : []}
+            imageUrl={module.imageUrl}
+            imageAlt={module.imageAlt}
           />
         </div>
 

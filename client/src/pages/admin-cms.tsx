@@ -60,7 +60,7 @@ interface PersistedCmsDraft {
   selectedCourseId: string;
   courseDraft: { title: string; description: string; enrollmentMode: string; instructorId: string; thumbnail: string; isPublished: boolean };
   newCourseDraft: { title: string; description: string; enrollmentMode: string; instructorId: string; thumbnail: string; isPublished: boolean };
-  moduleDraft: { title: string; order: string; content: string; contentBlocks?: LessonContentBlock[]; duration: string; parentModuleId: string; prerequisiteModuleId: string; videoUrls?: string[]; videoUrl?: string; imageUrl: string };
+  moduleDraft: { title: string; order: string; content: string; contentBlocks?: LessonContentBlock[]; duration: string; parentModuleId: string; prerequisiteModuleId: string; videoUrls?: string[]; videoUrl?: string; imageUrl: string; imageAlt?: string };
   editingModuleId: string | null;
   quizDraft: QuizDraft;
   editingQuizId: string | null;
@@ -244,7 +244,7 @@ export default function AdminCms() {
   const [selectedCourseId, setSelectedCourseId] = useState("");
   const [courseDraft, setCourseDraft] = useState({ title: "", description: "", enrollmentMode: "self", instructorId: "", thumbnail: "", isPublished: false });
   const [newCourseDraft, setNewCourseDraft] = useState({ title: "", description: "", enrollmentMode: "self", instructorId: "", thumbnail: "", isPublished: false });
-  const [moduleDraft, setModuleDraft] = useState({ title: "", order: "1", content: "", contentBlocks: [] as LessonContentBlock[], duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "" });
+  const [moduleDraft, setModuleDraft] = useState({ title: "", order: "1", content: "", contentBlocks: [] as LessonContentBlock[], duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "", imageAlt: "" });
   const [editingModuleId, setEditingModuleId] = useState<string | null>(null);
   const [quizDraft, setQuizDraft] = useState<QuizDraft>({ moduleId: "", title: "", passScore: "70", questions: [createEmptyQuizQuestion()] });
   const [editingQuizId, setEditingQuizId] = useState<string | null>(null);
@@ -555,7 +555,7 @@ export default function AdminCms() {
         thumbnail: course.thumbnail || "",
         isPublished: !!course.isPublished,
       });
-      setModuleDraft({ title: "", order: "1", content: "", contentBlocks: [], duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "" });
+      setModuleDraft({ title: "", order: "1", content: "", contentBlocks: [], duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "", imageAlt: "" });
       setEditingModuleId(null);
       setQuizDraft({ moduleId: "", title: "", passScore: "70", questions: [createEmptyQuizQuestion()] });
       setEditingQuizId(null);
@@ -631,12 +631,13 @@ export default function AdminCms() {
         videoUrls: moduleDraft.videoUrls.map((videoUrl) => videoUrl.trim()).filter(Boolean),
         videoUrl: moduleDraft.videoUrls.map((videoUrl) => videoUrl.trim()).find(Boolean) || null,
         imageUrl: moduleDraft.imageUrl || null,
+        imageAlt: moduleDraft.imageAlt.trim() || null,
       },
     }),
     onSuccess: () => {
       invalidate(["/api/modules/course", selectedCourseId]);
       setEditingModuleId(null);
-      setModuleDraft({ title: "", order: "1", content: "", contentBlocks: [], duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "" });
+      setModuleDraft({ title: "", order: "1", content: "", contentBlocks: [], duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "", imageAlt: "" });
       toast({ title: editingModuleId ? "Module saved" : "Module created" });
     },
     onError: (error: Error) => toast({ title: "Could not save module", description: error.message, variant: "destructive" }),
@@ -769,7 +770,7 @@ export default function AdminCms() {
   const chooseCourse = (id: string) => {
     setSelectedCourseId(id);
     setEditingModuleId(null);
-    setModuleDraft({ title: "", order: "1", content: "", contentBlocks: [], duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "" });
+    setModuleDraft({ title: "", order: "1", content: "", contentBlocks: [], duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "", imageAlt: "" });
     setQuizDraft((draft) => ({ ...draft, moduleId: "" }));
     const course = courses.data?.find((item) => item.id === id);
     if (course) {
@@ -1414,7 +1415,7 @@ function CourseImportPanel({
           <p className="font-medium">Word template structure</p>
           <p className="mt-2">Start with the course title as Heading 1 or <strong># Course title</strong>, then a paragraph starting with <strong>Description:</strong>. Introductory text before the title is ignored.</p>
           <p className="mt-1">Use Heading 2 or <strong>## Module 1: Title</strong> and Heading 3 or <strong>### Lesson 1: Title</strong>. One module is enough; each module needs at least one lesson.</p>
-          <p className="mt-1">Under each lesson, add explanation paragraphs and formatted lists. Place <strong>Image: https://...</strong> lines wherever an image should appear in that explanation. Add <strong>Video: https://youtube.com/...</strong> on its own line for each video.</p>
+          <p className="mt-1">Under each lesson, add explanation paragraphs and formatted lists. Optional metadata lines are <strong>Objective: ...</strong>, <strong>Takeaway: ...</strong> (up to 10), and <strong>Source: ...</strong> (up to 20). Place <strong>Image: https://... | description</strong> lines wherever an image should appear; the description is optional. Add <strong>Video: https://youtube.com/...</strong> on its own line for each video.</p>
           <p className="mt-1">Add a reveal block with <strong>Reveal: Prompt</strong>, its explanation paragraphs, then <strong>End reveal</strong>. Add a card on one line as <strong>Flashcard: Front =&gt; Back</strong>.</p>
           <p className="mt-1">Blank lines are okay. Replace all bracketed placeholders; Markdown bold such as <strong>**important**</strong> is supported.</p>
           <p className="mt-1 text-muted-foreground">Embedded images, audio, quizzes, and non-YouTube videos are not supported. Add quizzes separately with the existing quiz importer.</p>
@@ -1469,7 +1470,7 @@ function CourseImportPanel({
                           <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-2 text-xs text-muted-foreground">{lesson.content}</pre>
                           {!!lesson.contentBlocks?.length && (
                             <p className="mt-1 text-xs text-primary">
-                              Interactive blocks: {lesson.contentBlocks.filter((block) => block.type === "reveal").length} reveal · {lesson.contentBlocks.filter((block) => block.type === "flashcard").length} flashcards
+                              Lesson content: {lesson.contentBlocks.filter((block) => block.type === "objective").length} objective · {lesson.contentBlocks.filter((block) => block.type === "takeaway").length} takeaways · {lesson.contentBlocks.filter((block) => block.type === "source").length} sources · {lesson.contentBlocks.filter((block) => block.type === "reveal").length} reveal · {lesson.contentBlocks.filter((block) => block.type === "flashcard").length} flashcards
                             </p>
                           )}
                           {lesson.videoUrls.length > 0 && (
@@ -1569,8 +1570,16 @@ function ModulePanel({ courses, selectedCourseId, chooseCourse, onPreview, modul
           <p className="-mt-3 text-sm text-muted-foreground">
             This image appears after the lesson text. Use the image controls in Content to place an image inline.
           </p>
+          <Field label="Image description (alt text)">
+            <Input
+              value={draft.imageAlt}
+              maxLength={500}
+              onChange={(event) => setDraft({ ...draft, imageAlt: event.currentTarget.value })}
+              placeholder="Describe the image, or leave blank if it is decorative"
+            />
+          </Field>
           {draft.imageUrl.trim() && (
-            <img src={draft.imageUrl} alt="Module image preview" className="max-h-56 max-w-full rounded-md border object-contain" />
+            <img src={draft.imageUrl} alt={draft.imageAlt.trim()} className="max-h-56 max-w-full rounded-md border object-contain" />
           )}
 
           <div className="grid gap-4 md:grid-cols-2">
@@ -1650,7 +1659,7 @@ function ModulePanel({ courses, selectedCourseId, chooseCourse, onPreview, modul
                 variant="outline"
                 onClick={() => {
                   setEditingModuleId(null);
-                  setDraft({ title: "", order: "1", content: "", duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "" });
+                  setDraft({ title: "", order: "1", content: "", contentBlocks: [], duration: "30", parentModuleId: "", prerequisiteModuleId: "", videoUrls: [""], imageUrl: "", imageAlt: "" });
                 }}
               >
                 Cancel edit
@@ -1692,6 +1701,7 @@ function ModulePanel({ courses, selectedCourseId, chooseCourse, onPreview, modul
                           prerequisiteModuleId: module.prerequisiteModuleId || "",
                           videoUrls: module.videoUrls?.length ? module.videoUrls : module.videoUrl ? [module.videoUrl] : [""],
                           imageUrl: module.imageUrl || "",
+                          imageAlt: module.imageAlt || "",
                         });
                       }}>Edit</Button>
                       <Button variant="ghost" size="sm" disabled={pendingDelete} onClick={() => confirmDelete(module)}>
@@ -1720,6 +1730,7 @@ function ModulePanel({ courses, selectedCourseId, chooseCourse, onPreview, modul
                                 prerequisiteModuleId: child.prerequisiteModuleId || "",
                                 videoUrls: child.videoUrls?.length ? child.videoUrls : child.videoUrl ? [child.videoUrl] : [""],
                                 imageUrl: child.imageUrl || "",
+                                imageAlt: child.imageAlt || "",
                               });
                             }}>Edit</Button>
                             <Button variant="ghost" size="sm" disabled={pendingDelete} onClick={() => confirmDelete(child)}>

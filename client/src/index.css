@@ -197,30 +197,73 @@
     display: none;
   }
 
+  .image-print-caption {
+    display: none;
+  }
+
+  body.lesson-printing > .lesson-print-sheet {
+    position: fixed;
+    top: 0;
+    left: -100000px;
+    display: block;
+    width: 800px;
+    max-width: calc(100vw - 32px);
+    height: auto;
+    overflow: visible;
+    opacity: 0;
+    pointer-events: none;
+  }
+
   @media print {
     @page {
       margin: 16mm;
     }
 
-    body.lesson-printing * {
-      visibility: hidden !important;
+    body.lesson-printing > :not(.lesson-print-sheet) {
+      display: none !important;
     }
 
-    body.lesson-printing .lesson-print-sheet,
-    body.lesson-printing .lesson-print-sheet * {
-      visibility: visible !important;
-    }
-
-    body.lesson-printing .lesson-print-sheet {
-      position: fixed !important;
-      inset: 0 !important;
+    body.lesson-printing > .lesson-print-sheet {
+      position: static !important;
       display: block !important;
       overflow: visible !important;
       width: 100% !important;
+      max-width: none !important;
+      height: auto !important;
+      margin: 0 !important;
       padding: 0 !important;
+      opacity: 1 !important;
+      pointer-events: auto !important;
       background: #fff !important;
       color: #111 !important;
       font: 11pt/1.5 Arial, sans-serif !important;
+    }
+
+    .lesson-print-sheet img {
+      display: block !important;
+      width: auto !important;
+      max-width: 100% !important;
+      max-height: 240mm !important;
+      height: auto !important;
+      object-fit: contain !important;
+      break-inside: avoid;
+    }
+
+    .lesson-print-sheet figure,
+    .lesson-print-block {
+      break-inside: avoid;
+    }
+
+    .lesson-print-sheet figure {
+      margin: 1rem 0;
+    }
+
+    .lesson-print-sheet .image-print-caption {
+      display: block !important;
+      margin-top: 0.35rem;
+      color: #444;
+      font-size: 9pt;
+      text-align: center;
     }
 
     .lesson-print-sheet h1 {
@@ -234,7 +277,6 @@
     }
 
     .lesson-print-block {
-      break-inside: avoid;
       margin-top: 1rem;
     }
 

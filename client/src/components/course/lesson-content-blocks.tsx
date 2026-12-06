@@ -1,23 +1,117 @@
 import { useState } from "react";
-import { ChevronDown, Lightbulb, RotateCcw, Sparkles, Trash2 } from "lucide-react";
+import { createPortal } from "react-dom";
+import { ChevronDown, Download, Lightbulb, Link2, ListChecks, RotateCcw, Sparkles, Target, Trash2 } from "lucide-react";
 import type { LessonContentBlock } from "@shared/lesson-content";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { QuizMarkdownContent } from "@/components/quiz/quiz-markdown";
 
-export function printLessonAsPdf() {
+const printableImageTimeoutMs = 12_000;
+
+function waitForImage(image: HTMLImageElement): Promise<boolean> {
+  if (image.complete) return Promise.resolve(image.naturalWidth > 0);
+
+  return new Promise((resolve) => {
+    let finished = false;
+    const timeout = window.setTimeout(() => finish(false), printableImageTimeoutMs);
+    const finish = (loaded: boolean) => {
+      if (finished) return;
+      finished = true;
+      window.clearTimeout(timeout);
+      image.removeEventListener("load", onLoad);
+      image.removeEventListener("error", onError);
+      resolve(loaded);
+    };
+    const onLoad = () => finish(image.naturalWidth > 0);
+    const onError = () => finish(false);
+    image.addEventListener("load", onLoad);
+    image.addEventListener("error", onError);
+    if (image.complete) finish(image.naturalWidth > 0);
+  });
+}
+
+export async function printLessonAsPdf(): Promise<number> {
+  const sheets = Array.from(document.querySelectorAll<HTMLElement>(".lesson-print-sheet"));
+  if (!sheets.length) throw new Error("The lesson PDF content is not available.");
+
   document.body.classList.add("lesson-printing");
-  window.addEventListener("afterprint", () => document.body.classList.remove("lesson-printing"), { once: true });
-  window.print();
+  sheets.forEach((sheet) => sheet.removeAttribute("aria-hidden"));
+  let cleanupTimeout: number | undefined;
+  const cleanup = () => {
+    document.body.classList.remove("lesson-printing");
+    sheets.forEach((sheet) => sheet.setAttribute("aria-hidden", "true"));
+    window.removeEventListener("afterprint", cleanup);
+    if (cleanupTimeout !== undefined) window.clearTimeout(cleanupTimeout);
+  };
+
+  try {
+    await new Promise<void>((resolve) => {
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve()));
+    });
+
+    const images = sheets.flatMap((sheet) => Array.from(sheet.querySelectorAll("img")));
+    const imageResults = await Promise.all(images.map(waitForImage));
+    const missingImageCount = imageResults.filter((loaded) => !loaded).length;
+
+    window.addEventListener("afterprint", cleanup, { once: true });
+    cleanupTimeout = window.setTimeout(cleanup, 60_000);
+    window.print();
+    return missingImageCount;
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
+}
+
+export function LessonPdfButton({
+  className = "no-print gap-2",
+  label = "Save lesson as PDF",
+}: {
+  className?: string;
+  label?: string;
+}) {
+  const [isPreparing, setIsPreparing] = useState(false);
+  const [missingImageCount, setMissingImageCount] = useState(0);
+  const [errorMessage, setErrorMessage] = useState("");
+
+  const handlePrint = async () => {
+    setIsPreparing(true);
+    setMissingImageCount(0);
+    setErrorMessage("");
+    try {
+      setMissingImageCount(await printLessonAsPdf());
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : "The lesson PDF could not be prepared.");
+    } finally {
+      setIsPreparing(false);
+    }
+  };
+
+  return (
+    <div className="no-print space-y-2">
+      <Button type="button" variant="outline" className={className} disabled={isPreparing} onClick={() => void handlePrint()}>
+        <Download className="h-4 w-4" aria-hidden="true" />
+        {isPreparing ? "Preparing lesson..." : label}
+      </Button>
+      {isPreparing && <p className="text-sm text-muted-foreground" role="status">Preparing lesson text and images for printing.</p>}
+      {missingImageCount > 0 && (
+        <p className="text-sm text-amber-700 dark:text-amber-400" role="status">
+          {missingImageCount} lesson image{missingImageCount === 1 ? "" : "s"} could not be loaded. Check your connection and try again.
+        </p>
+      )}
+      {errorMessage && <p className="text-sm text-destructive" role="alert">{errorMessage}</p>}
+    </div>
+  );
 }
 
 export function LessonContentBlocks({ blocks }: { blocks?: LessonContentBlock[] | null }) {
-  if (!blocks?.length) return null;
+  const interactiveBlocks = blocks?.filter((block) => block.type === "reveal" || block.type === "flashcard") ?? [];
+  if (!interactiveBlocks.length) return null;
 
   return (
     <div className="mt-7 space-y-4" aria-label="Interactive lesson activities">
-      {blocks.map((block, index) => block.type === "reveal" ? (
+      {interactiveBlocks.map((block, index) => block.type === "reveal" ? (
         <details
           key={`reveal-${index}`}
           className="group overflow-hidden rounded-xl border border-primary/20 bg-primary/[0.04] shadow-sm transition-colors open:bg-primary/[0.07]"
@@ -36,6 +130,66 @@ export function LessonContentBlocks({ blocks }: { blocks?: LessonContentBlock[] 
       ) : (
         <Flashcard key={`flashcard-${index}`} block={block} />
       ))}
+    </div>
+  );
+}
+
+export function LessonContentMetadata({
+  blocks,
+  placement,
+  idPrefix,
+}: {
+  blocks?: LessonContentBlock[] | null;
+  placement: "objective" | "supplementary";
+  idPrefix: string;
+}) {
+  const objective = blocks?.find((block) => block.type === "objective");
+  const takeaways = blocks?.filter((block) => block.type === "takeaway") ?? [];
+  const sources = blocks?.filter((block) => block.type === "source") ?? [];
+
+  if (placement === "objective") {
+    if (!objective || objective.type !== "objective") return null;
+    return (
+      <section className="mb-6 rounded-xl border-l-4 border-primary bg-primary/5 px-4 py-4 sm:px-5" aria-labelledby={`${idPrefix}-objective-heading`}>
+        <h3 id={`${idPrefix}-objective-heading`} className="mb-2 text-xs font-semibold uppercase tracking-wide text-primary">
+          Learning objective
+        </h3>
+        <QuizMarkdownContent source={objective.content} size="base" />
+      </section>
+    );
+  }
+
+  if (!takeaways.length && !sources.length) return null;
+  return (
+    <div className="mt-8 space-y-7">
+      {!!takeaways.length && (
+        <section aria-labelledby={`${idPrefix}-takeaways-heading`}>
+          <h3 id={`${idPrefix}-takeaways-heading`} className="mb-3 border-b pb-2 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+            Key takeaways
+          </h3>
+          <ul className="space-y-2">
+            {takeaways.map((block, index) => block.type === "takeaway" && (
+              <li key={`takeaway-${index}`} className="rounded-lg border bg-card px-4 py-3">
+                <QuizMarkdownContent source={block.content} size="base" />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {!!sources.length && (
+        <section aria-labelledby={`${idPrefix}-sources-heading`}>
+          <h3 id={`${idPrefix}-sources-heading`} className="mb-3 border-b pb-2 text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+            Sources
+          </h3>
+          <ul className="space-y-2">
+            {sources.map((block, index) => block.type === "source" && (
+              <li key={`source-${index}`} className="text-sm text-muted-foreground">
+                <QuizMarkdownContent source={block.content} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }
@@ -80,22 +234,32 @@ export function LessonContentBlockEditor({
       ? { ...block, ...patch } as LessonContentBlock
       : block));
   };
+  const objectiveCount = blocks.filter((block) => block.type === "objective").length;
+  const takeawayCount = blocks.filter((block) => block.type === "takeaway").length;
+  const sourceCount = blocks.filter((block) => block.type === "source").length;
+  const blockLabel = (block: LessonContentBlock) => {
+    if (block.type === "reveal") return "Tap-to-reveal explanation";
+    if (block.type === "flashcard") return "Flashcard";
+    if (block.type === "objective") return "Learning objective";
+    if (block.type === "takeaway") return "Key takeaway";
+    return "Source";
+  };
 
   return (
-    <section className="space-y-3 rounded-lg border bg-muted/20 p-4" aria-label="Interactive lesson blocks">
+    <section className="space-y-3 rounded-lg border bg-muted/20 p-4" aria-label="Lesson structure and activities">
       <div>
-        <h3 className="font-semibold">Interactive activities</h3>
-        <p className="text-sm text-muted-foreground">Add an optional reveal panel or flip card after the lesson explanation.</p>
+        <h3 className="font-semibold">Lesson structure and activities</h3>
+        <p className="text-sm text-muted-foreground">Add learning metadata, sources, or optional interactive activities.</p>
       </div>
       {blocks.map((block, index) => (
         <div key={`${block.type}-${index}`} className="space-y-3 rounded-md border bg-background p-3">
           <div className="flex items-center justify-between gap-3">
-            <p className="text-sm font-medium">{block.type === "reveal" ? "Tap-to-reveal explanation" : "Flip card"}</p>
+            <p className="text-sm font-medium">{blockLabel(block)}</p>
             <Button
               type="button"
               variant="ghost"
               size="icon"
-              aria-label={`Remove ${block.type === "reveal" ? "reveal" : "flashcard"} ${index + 1}`}
+              aria-label={`Remove ${blockLabel(block).toLowerCase()} ${index + 1}`}
               onClick={() => onChange(blocks.filter((_, blockIndex) => blockIndex !== index))}
             >
               <Trash2 className="h-4 w-4" />
@@ -118,7 +282,7 @@ export function LessonContentBlockEditor({
                 onChange={(event) => updateBlock(index, { content: event.target.value })}
               />
             </>
-          ) : (
+          ) : block.type === "flashcard" ? (
             <>
               <Input
                 value={block.front}
@@ -135,10 +299,55 @@ export function LessonContentBlockEditor({
                 onChange={(event) => updateBlock(index, { back: event.target.value })}
               />
             </>
+          ) : (
+            <Textarea
+              value={block.content}
+              maxLength={block.type === "objective" ? 1_200 : block.type === "takeaway" ? 1_000 : 1_500}
+              rows={block.type === "objective" ? 3 : 2}
+              placeholder={
+                block.type === "objective"
+                  ? "By the end of this lesson, learners will be able to..."
+                  : block.type === "takeaway"
+                    ? "A key idea learners should remember"
+                    : "Source name or Markdown link, for example [NIST report](https://example.com)"
+              }
+              aria-label={`${blockLabel(block)} ${index + 1}`}
+              onChange={(event) => updateBlock(index, { content: event.target.value })}
+            />
           )}
         </div>
       ))}
       <div className="flex flex-wrap gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={blocks.length >= 100 || objectiveCount > 0}
+          onClick={() => onChange([...blocks, { type: "objective", content: "" }])}
+        >
+          <Target className="mr-2 h-4 w-4" />
+          Add objective
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={blocks.length >= 100 || takeawayCount >= 10}
+          onClick={() => onChange([...blocks, { type: "takeaway", content: "" }])}
+        >
+          <ListChecks className="mr-2 h-4 w-4" />
+          Add takeaway
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={blocks.length >= 100 || sourceCount >= 20}
+          onClick={() => onChange([...blocks, { type: "source", content: "" }])}
+        >
+          <Link2 className="mr-2 h-4 w-4" />
+          Add source
+        </Button>
         <Button
           type="button"
           size="sm"
@@ -169,23 +378,37 @@ export function LessonContentPrintSheet({
   content,
   blocks,
   videos,
+  imageUrl,
+  imageAlt,
 }: {
   title: string;
   content: string;
   blocks?: LessonContentBlock[] | null;
   videos: string[];
+  imageUrl?: string | null;
+  imageAlt?: string | null;
 }) {
-  return (
+  const interactiveBlocks = blocks?.filter((block) => block.type === "reveal" || block.type === "flashcard") ?? [];
+
+  return createPortal(
     <div className="lesson-print-sheet" aria-hidden="true">
       <h1>{title}</h1>
+      <LessonContentMetadata blocks={blocks} placement="objective" idPrefix="lesson-print" />
       <QuizMarkdownContent source={content} />
+      {imageUrl && (
+        <figure className="lesson-print-image">
+          <img src={imageUrl} alt={imageAlt ?? ""} />
+          {imageAlt?.trim() && <figcaption>{imageAlt}</figcaption>}
+        </figure>
+      )}
+      <LessonContentMetadata blocks={blocks} placement="supplementary" idPrefix="lesson-print" />
       {videos.length > 0 && (
         <section>
           <h2>Video links</h2>
           <ul>{videos.map((video) => <li key={video}>{video}</li>)}</ul>
         </section>
       )}
-      {blocks?.map((block, index) => block.type === "reveal" ? (
+      {interactiveBlocks.map((block, index) => block.type === "reveal" ? (
         <section className="lesson-print-block" key={`print-reveal-${index}`}>
           <h2>{block.title}</h2>
           <QuizMarkdownContent source={block.content} />
@@ -197,6 +420,7 @@ export function LessonContentPrintSheet({
           <p><strong>Answer:</strong> {block.back}</p>
         </section>
       ))}
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -301,6 +301,43 @@ export async function parseCourseDocx(file: File): Promise<CourseImportParseResu
       continue;
     }
 
+    const objective = text.match(/^Objective:\s*(.*)$/i);
+    if (objective) {
+      if (!objective[1].trim()) {
+        errors.push('Lesson objectives must use "Objective: A measurable learning outcome."');
+        continue;
+      }
+      const lesson = modules[currentLessonIndex];
+      lesson.contentBlocks ??= [];
+      lesson.contentBlocks.push({ type: "objective", content: objective[1].trim() });
+      continue;
+    }
+
+    const takeaway = text.match(/^Takeaway:\s*(.*)$/i);
+    if (takeaway) {
+      if (!takeaway[1].trim()) {
+        errors.push('Key takeaways must use "Takeaway: An important idea."');
+        continue;
+      }
+      const lesson = modules[currentLessonIndex];
+      lesson.contentBlocks ??= [];
+      lesson.contentBlocks.push({ type: "takeaway", content: takeaway[1].trim() });
+      continue;
+    }
+
+    const source = text.match(/^Source:\s*(.*)$/i);
+    if (source) {
+      const sourceContent = markdownBlock(element).replace(/^Source:\s*/i, "").trim();
+      if (!sourceContent) {
+        errors.push('Sources must use "Source: Reference name or URL."');
+        continue;
+      }
+      const lesson = modules[currentLessonIndex];
+      lesson.contentBlocks ??= [];
+      lesson.contentBlocks.push({ type: "source", content: sourceContent });
+      continue;
+    }
+
     const revealStart = text.match(/^Reveal:\s*(.+)$/i);
     if (revealStart) {
       activeReveal = { title: revealStart[1].trim(), content: [] };
@@ -333,13 +370,16 @@ export async function parseCourseDocx(file: File): Promise<CourseImportParseResu
       continue;
     }
 
-    const imageUrl = parseLabeledUrl(text, "Image");
-    if (imageUrl) {
+    const image = text.match(/^Image\s*:\s*(.+)$/i);
+    if (image) {
+      const [rawImageUrl, rawAlt] = image[1].split(/\s+\|\s+/, 2);
+      const imageUrl = rawImageUrl.trim().replace(/[.,!?;:]+$/, "");
       if (!isHttpUrl(imageUrl)) {
-        errors.push(`Invalid image URL: ${imageUrl}`);
+        errors.push(`Invalid image URL: ${rawImageUrl}`);
         continue;
       }
-      modules[currentLessonIndex].content += `\n\n![Image](${imageUrl})`;
+      const altText = rawAlt?.trim() || "Image";
+      modules[currentLessonIndex].content += `\n\n![${escapeMarkdown(altText)}](${imageUrl})`;
       continue;
     }
 

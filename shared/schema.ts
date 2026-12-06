@@ -110,6 +110,7 @@ export const modules = pgTable("modules", {
   videoUrl: text("video_url"),
   videoUrls: text("video_urls").array().notNull().default(sql`'{}'::text[]`),
   imageUrl: text("image_url"),
+  imageAlt: text("image_alt"),
   parentModuleId: varchar("parent_module_id"),
   prerequisiteModuleId: varchar("prerequisite_module_id"),
   duration: integer("duration").notNull().default(30),
@@ -139,6 +140,7 @@ export const insertModuleSchema = createInsertSchema(modules)
   .omit({ id: true })
   .extend({
     imageUrl: httpImageUrlSchema.nullable().optional(),
+    imageAlt: z.string().trim().max(500).nullable().optional(),
     videoUrls: z.array(youtubeVideoUrlSchema).optional(),
     contentBlocks: lessonContentBlocksSchema.nullable().optional(),
   });

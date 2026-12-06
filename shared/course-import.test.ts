@@ -39,6 +39,9 @@ describe("course import validation", () => {
           order: 1,
           content: "Lesson explanation",
           contentBlocks: [
+            { type: "objective", content: "Explain the key idea." },
+            { type: "takeaway", content: "Remember the main point." },
+            { type: "source", content: "[Reference](https://example.com/reference)" },
             { type: "reveal", title: "Why?", content: "Because." },
             { type: "flashcard", front: "Question", back: "Answer" },
           ],

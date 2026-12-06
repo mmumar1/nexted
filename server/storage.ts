@@ -460,6 +460,7 @@ export class MemStorage implements IStorage {
       ...module,
       contentBlocks: null,
       videoUrls: module.videoUrl ? [module.videoUrl] : [],
+      imageAlt: null,
     }));
 
     // Create quizzes for each module
@@ -855,6 +856,7 @@ export class MemStorage implements IStorage {
       videoUrl: insertModule.videoUrl ?? null,
       videoUrls: insertModule.videoUrls ?? (insertModule.videoUrl ? [insertModule.videoUrl] : []),
       imageUrl: insertModule.imageUrl ?? null,
+      imageAlt: insertModule.imageAlt ?? null,
       parentModuleId: insertModule.parentModuleId ?? null,
       prerequisiteModuleId: insertModule.prerequisiteModuleId ?? null,
       duration: insertModule.duration ?? 30,
@@ -878,6 +880,7 @@ export class MemStorage implements IStorage {
         ? data.videoUrl ? [data.videoUrl] : []
         : module.videoUrls),
       imageUrl: data.imageUrl ?? module.imageUrl,
+      imageAlt: data.imageAlt === undefined ? module.imageAlt : data.imageAlt ?? null,
       parentModuleId: data.parentModuleId ?? module.parentModuleId,
       prerequisiteModuleId: data.prerequisiteModuleId ?? module.prerequisiteModuleId,
       duration: data.duration ?? module.duration,

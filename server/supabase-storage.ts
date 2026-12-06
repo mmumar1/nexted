@@ -180,6 +180,7 @@ function mapModule(row: DatabaseRow): Module {
         ? [row.video_url]
         : [],
     imageUrl: row.image_url,
+    imageAlt: row.image_alt ?? null,
     parentModuleId: row.parent_module_id,
     prerequisiteModuleId: row.prerequisite_module_id,
     duration: row.duration_minutes,
@@ -628,6 +629,7 @@ export class SupabaseStorage implements IStorage {
       video_url: module.videoUrls?.[0] ?? module.videoUrl ?? null,
       video_urls: module.videoUrls ?? (module.videoUrl ? [module.videoUrl] : []),
       image_url: module.imageUrl ?? null,
+      image_alt: module.imageAlt ?? null,
       parent_module_id: module.parentModuleId ?? null,
       prerequisite_module_id: module.prerequisiteModuleId ?? null,
       duration_minutes: module.duration ?? 30,
@@ -640,7 +642,7 @@ export class SupabaseStorage implements IStorage {
     const fields: Array<[keyof InsertModule, string]> = [
       ["courseId", "course_id"], ["title", "title"], ["order", "sort_order"], ["content", "content"],
       ["contentBlocks", "content_blocks"],
-      ["videoUrl", "video_url"], ["videoUrls", "video_urls"], ["imageUrl", "image_url"], ["parentModuleId", "parent_module_id"],
+      ["videoUrl", "video_url"], ["videoUrls", "video_urls"], ["imageUrl", "image_url"], ["imageAlt", "image_alt"], ["parentModuleId", "parent_module_id"],
       ["prerequisiteModuleId", "prerequisite_module_id"], ["duration", "duration_minutes"],
     ];
     for (const [source, target] of fields) if (update[source] !== undefined) payload[target] = update[source];

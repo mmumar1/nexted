@@ -103,7 +103,12 @@ describe("school private course input", () => {
     assert.equal(schoolPrivateCourseStatusSchema.safeParse({ status: "deleted" }).success, false);
     assert.equal(schoolPrivateCourseModuleUpdateSchema.safeParse({
       title: "New lesson title",
-      contentBlocks: [{ type: "flashcard", front: "Question", back: "Answer" }],
+      contentBlocks: [
+        { type: "objective", content: "Explain the key idea." },
+        { type: "takeaway", content: "Remember the main point." },
+        { type: "source", content: "[Reference](https://example.com/reference)" },
+        { type: "flashcard", front: "Question", back: "Answer" },
+      ],
     }).success, true);
     assert.equal(schoolPrivateCourseModuleUpdateSchema.safeParse({}).success, false);
     assert.equal(schoolPrivateCourseRosterSchema.safeParse({ studentIds: [studentId, studentId] }).success, false);

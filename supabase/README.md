@@ -33,6 +33,7 @@ This folder contains the starting database schema and row-level security setup f
 - `migrations/20261203240000_school_pro_class_course_targets.sql`: add School Pro course-to-class assignments, class-derived student grants with a 28-day read grace period, and server-only transactional assignment RPCs.
 - `migrations/20261203250000_school_pro_course_progress_and_quizzes.sql`: add private School Pro quizzes, server-graded attempts, lesson completions, current-access write checks, and server-only assessment RPCs.
 - `migrations/20261204100000_school_coupon_50_percent_tier.sql`: allow privately issued 50% school coupon discounts in addition to the existing 60% and 100% tiers.
+- `migrations/20261206140000_module_image_alt.sql`: add optional alternative text for public module images. Apply it to existing databases before deploying code that saves module image descriptions; the baseline schema already includes the column for new databases.
 
 ## Recommended Supabase setup
 
@@ -58,13 +59,14 @@ This folder contains the starting database schema and row-level security setup f
 19. Run `migrations/20261203240000_school_pro_class_course_targets.sql` after the school class migration. It enables class assignments for School Pro private courses and the corresponding class-roster grant and 28-day grace-period tracking.
 20. Run `migrations/20261203250000_school_pro_course_progress_and_quizzes.sql` after the School Pro class-course migration. It enables server-only quiz authoring, grading, lesson completion, and student progress reporting. Active school/course access is required to write progress; read-only grace access cannot submit or complete lessons.
 21. Run `migrations/20261204100000_school_coupon_50_percent_tier.sql` after the school-billing migration to enable 50% coupons; existing coupon records and redemptions are preserved.
-22. Register one user in Learnpedia, promote that user's profile to `super_admin`, then run `seed.sql`.
-23. Add the following environment variables to your Vercel app/server:
+22. Run `migrations/20261206140000_module_image_alt.sql` on existing databases before deploying module image-alt support. It is safe to run on a new database where `schema.sql` has already created the column.
+23. Register one user in Learnpedia, promote that user's profile to `super_admin`, then run `seed.sql`.
+24. Add the following environment variables to your Vercel app/server:
    - `SUPABASE_URL` and `SUPABASE_ANON_KEY` (or the legacy `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`)
    - `SUPABASE_SERVICE_ROLE_KEY`
    - `STRIPE_SECRET_KEY`
    - `PAYSTACK_SECRET_KEY`
-24. Restart the server after setting environment variables.
+25. Restart the server after setting environment variables.
 
 For a database that has already applied `20261127000000_school_partnerships_and_memberships.sql`, apply `20261127110000_fix_school_approval_role_enum.sql` to update the existing approval RPC. The original function compared the `app_role` enum to the unsupported value `superadmin`, causing PostgreSQL to reject school approvals with an enum error.
 

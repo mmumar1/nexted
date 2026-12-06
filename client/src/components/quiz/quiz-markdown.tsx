@@ -49,6 +49,7 @@ function MarkdownImage({ src, alt = "", enableLightbox = false }: ComponentProps
           </Dialog>
         </>
       ) : image}
+      {alt && <figcaption className="image-print-caption">{alt}</figcaption>}
     </figure>
   );
 }

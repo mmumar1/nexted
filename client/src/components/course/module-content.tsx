@@ -20,6 +20,7 @@ import {
   LessonPdfButton,
 } from "@/components/course/lesson-content-blocks";
 import { InlineModuleQuiz } from "@/components/course/inline-module-quiz";
+import { OfflineLessonControls } from "@/components/course/offline-lesson-controls";
 import type { Module } from "@shared/schema";
 
 interface ModuleContentProps {
@@ -144,7 +145,17 @@ export function ModuleContent({
             videos={module.videoUrls?.length ? module.videoUrls : module.videoUrl ? [module.videoUrl] : []}
             imageUrl={module.imageUrl}
             imageAlt={module.imageAlt}
+            offlineSheetKey={`public-${module.courseId}-${module.id}`}
           />
+          {!isStudentPreview && (
+            <OfflineLessonControls
+              ownerUserId={userId}
+              source={{ kind: "public", courseId: module.courseId, moduleId: module.id }}
+              offlineSheetKey={`public-${module.courseId}-${module.id}`}
+              content={module.content}
+              contentBlocks={module.contentBlocks}
+            />
+          )}
         </div>
 
         <Dialog

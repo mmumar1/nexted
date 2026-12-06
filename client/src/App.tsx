@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Switch, Route } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -22,6 +23,7 @@ import Messages from "@/pages/messages";
 import PartnershipInterestPage from "@/pages/partnership-interest";
 import SchoolsPage from "@/pages/schools";
 import SchoolLearningPage from "@/pages/school-learning";
+import { OfflineLessonPage, OfflineLessonsPage } from "@/pages/offline-lessons";
 
 const LoginRoute = (props: any) => <Login {...props} />;
 const RegisterRoute = (props: any) => <Register {...props} />;
@@ -56,15 +58,31 @@ function Router() {
   );
 }
 
+function AuthenticatedRouter() {
+  return (
+    <AuthProvider>
+      <Router />
+    </AuthProvider>
+  );
+}
+
 function App() {
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    void navigator.serviceWorker.register("/service-worker.js", { scope: "/" })
+      .catch((error: unknown) => console.error("Could not register offline lesson support:", error));
+  }, []);
+
   return (
     <QueryClientProvider client={queryClient}>
-      <AuthProvider>
-        <TooltipProvider>
-          <Toaster />
-          <Router />
-        </TooltipProvider>
-      </AuthProvider>
+      <TooltipProvider>
+        <Toaster />
+        <Switch>
+          <Route path="/offline-lessons" component={OfflineLessonsPage} />
+          <Route path="/offline-lessons/:bundleId" component={OfflineLessonPage} />
+          <Route component={AuthenticatedRouter} />
+        </Switch>
+      </TooltipProvider>
     </QueryClientProvider>
   );
 }

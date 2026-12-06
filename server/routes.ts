@@ -33,6 +33,11 @@ import {
 import { partnershipInterestInputSchema } from "../shared/partnership-interest.js";
 import { organizationPartnershipInterestInputSchema } from "../shared/organization-partnership-interest.js";
 import {
+  offlineLessonPayloadSchema,
+  offlineLessonSourceSchema,
+  OFFLINE_LESSON_VALIDITY_SECONDS,
+} from "../shared/offline-lessons.js";
+import {
   schoolPrivateCourseCreateSchema,
   schoolPrivateCourseClassTargetsSchema,
   schoolPrivateCourseModuleUpdateSchema,
@@ -4380,6 +4385,107 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Module routes
+  app.post("/api/offline-lessons", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const source = offlineLessonSourceSchema.safeParse(req.body);
+    if (!source.success) return res.status(400).json({ error: "Invalid offline lesson request" });
+
+    try {
+      const requester = source.data.kind === "school"
+        ? await requireAuthenticatedStudent(req, res)
+        : await requireAuthenticatedMessagingUser(req, res);
+      if (!requester) return;
+
+      let lesson: {
+        courseTitle: string;
+        lessonTitle: string;
+        content: string;
+        contentBlocks: Module["contentBlocks"];
+        imageUrl: string | null;
+        imageAlt: string | null;
+        duration: number;
+      };
+
+      if (source.data.kind === "public") {
+        const module = await storage.getModule(source.data.moduleId);
+        if (!module || module.courseId !== source.data.courseId) {
+          return res.status(404).json({ error: "Lesson not found" });
+        }
+        const course = await getCourseForAuthenticatedViewer(req, res, module.courseId);
+        if (!course) return;
+        if (!(await canAccessModule(requester.id, module))) {
+          return res.status(403).json({ error: "You do not currently have access to this lesson" });
+        }
+        lesson = {
+          courseTitle: course.title,
+          lessonTitle: module.title,
+          content: module.content,
+          contentBlocks: module.contentBlocks ?? null,
+          imageUrl: module.imageUrl?.trim() ? module.imageUrl : null,
+          imageAlt: module.imageAlt ?? null,
+          duration: module.duration,
+        };
+      } else {
+        const client = createSupabaseAdminClient();
+        const { data: course, error: courseError } = await client
+          .from("school_private_courses")
+          .select("id,school_id,title,status")
+          .eq("id", source.data.courseId)
+          .eq("school_id", source.data.schoolId)
+          .maybeSingle();
+        if (courseError) throw new Error(courseError.message);
+        if (!course || !["published", "archived"].includes(course.status)) {
+          return res.status(404).json({ error: "School lesson not found" });
+        }
+        if (!(await canStudentReadSchoolCourse(source.data.schoolId, source.data.courseId, requester.id))) {
+          return res.status(403).json({ error: "You are not currently assigned to this school lesson" });
+        }
+        const { data: module, error: moduleError } = await client
+          .from("school_private_course_modules")
+          .select("id,course_id,title,content,content_blocks,parent_module_id,duration_minutes")
+          .eq("id", source.data.moduleId)
+          .eq("course_id", source.data.courseId)
+          .maybeSingle();
+        if (moduleError) throw new Error(moduleError.message);
+        if (!module || !module.parent_module_id) {
+          return res.status(404).json({ error: "School lesson not found" });
+        }
+        lesson = {
+          courseTitle: course.title,
+          lessonTitle: module.title,
+          content: module.content,
+          contentBlocks: module.content_blocks ?? null,
+          imageUrl: null,
+          imageAlt: null,
+          duration: module.duration_minutes,
+        };
+      }
+
+      const validatedAt = new Date().toISOString();
+      const hashableContent = {
+        courseTitle: lesson.courseTitle,
+        lessonTitle: lesson.lessonTitle,
+        content: lesson.content,
+        contentBlocks: lesson.contentBlocks ?? null,
+        imageUrl: lesson.imageUrl,
+        imageAlt: lesson.imageAlt,
+        duration: lesson.duration,
+      };
+      const payload = offlineLessonPayloadSchema.parse({
+        ownerUserId: requester.id,
+        source: source.data,
+        ...hashableContent,
+        validatedAt,
+        validForSeconds: OFFLINE_LESSON_VALIDITY_SECONDS,
+        contentHash: createHash("sha256").update(JSON.stringify(hashableContent)).digest("hex"),
+      });
+      return res.json(payload);
+    } catch (error) {
+      console.error("Could not prepare offline lesson:", error);
+      return res.status(500).json({ error: "Could not prepare this offline lesson" });
+    }
+  });
+
   app.get("/api/modules/course/:courseId", async (req, res) => {
     try {
       const course = await getCourseForAuthenticatedViewer(req, res, req.params.courseId);

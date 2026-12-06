@@ -1,6 +1,6 @@
 # Text-First Lessons, Offline Downloads, and AI Explainer
 
-This document describes Learnpedia's lesson experience built around readable lesson content, optional offline study, and an optional AI Explainer. Stage 1 text-first lesson foundations are in progress; offline downloads and the AI Explainer are not yet available.
+This document describes Learnpedia's lesson experience built around readable lesson content, optional offline study, and an optional AI Explainer. Stage 1 is complete apart from cross-device print QA. Stage 2 offline downloads are implemented and pending verification; the AI Explainer is not yet available.
 
 ## Product direction
 
@@ -25,6 +25,7 @@ The goal is to make the explanation the primary learning material, reduce depend
 - Students can open the browser/device print flow to print or save the lesson as a PDF. The exact save/share option depends on the browser and device.
 - Course and module access is authorization-sensitive. Offline copies and AI requests must not bypass existing access checks.
 - Capacitor is not yet configured. A mobile wrapper alone would not provide offline support.
+- Offline lesson bundles use a service-worker app shell, IndexedDB lesson data, and Cache API images; this does not create a server-side bundle or store authentication tokens in bundle data.
 
 ## Lesson experience
 
@@ -136,11 +137,13 @@ The AI Explainer is an optional learning aid, not the authority for course conte
 
 ### Stage 2: Offline lesson downloads
 
-- Choose supported browsers/devices and the local persistence mechanism.
-- Define bundle contents, file-size reporting, storage limits, content versioning, entitlement behavior, and cleanup.
-- Implement authorized download, offline rendering, removal, and clear online-only states.
-- Add progress synchronization only after its event model and conflict behavior are specified.
-- Test airplane mode, interrupted downloads, browser storage eviction/full conditions, expired access, and reconnect synchronization.
+- [x] Target secure-context browsers with service worker, IndexedDB, and Cache API support; feature-detect these capabilities and report when storage is unavailable. Browser storage may still be evicted under device storage pressure.
+- [x] Download one lesson at a time for public courses and assigned School Pro lessons. The server rechecks the learner's current course, subscription/prerequisite, school membership, and assignment access for each download or renewal.
+- [x] Store lesson text, structured metadata, reveals, flashcards, and the lesson's rendered images on the device. Keep quizzes, AI, video playback, and progress synchronization online-only.
+- [x] Record a content hash, bundle version, approximate stored size, and a seven-day offline access window. Renewal requires an online server access check; signing out clears locally saved bundles.
+- [x] Add an offline lesson library, reader, status/expiry display, and local removal.
+- [ ] Test authorized and denied downloads, airplane mode on supported mobile devices, interrupted/over-quota image downloads, browser storage eviction, expiration, renewal, and removal.
+- Progress synchronization is not in this release; design an idempotent event model and conflict behavior before adding it.
 
 ### Stage 3: AI Explainer pilot
 
@@ -166,13 +169,13 @@ The AI Explainer is an optional learning aid, not the authority for course conte
 - Online failures in audio, downloads, or AI do not hide or block the core lesson text.
 - Tests cover authorization, download/version behavior, offline rendering, AI request limits and failures, and regression of existing lesson navigation.
 
-## Decisions before implementation
+## Open product decisions
 
-- Which browsers and devices must support offline storage in the first release?
-- Are offline quizzes in scope, or are downloads limited to lesson material and flashcards initially?
-- Should students download one lesson at a time, a whole module, or both?
+- Confirm the supported browser/device matrix after testing current mobile Chrome and Safari; offline downloads require a secure context and service worker, IndexedDB, and Cache API support.
+- Should future offline quizzes include answer validation and attempt synchronization, or remain online-only?
+- Should future downloads support whole modules in addition to one lesson at a time?
 - Which languages and audio formats are launch requirements, and who reviews translated content?
-- What is the offline entitlement policy when a subscription expires or course access is removed?
+- Should the seven-day offline access window change after learner and school pilots?
 - Which AI provider(s), model(s), course sources, age groups, and usage limits are approved for the pilot?
 - What prompt/response retention, reporting workflow, and student/guardian disclosures are required?
 - Which object storage/CDN arrangement and budget limits will serve generated audio and other downloadable assets?

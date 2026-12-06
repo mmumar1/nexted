@@ -1,6 +1,6 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bell, BookOpen, CalendarClock, CalendarDays, ClipboardList, Compass, FolderKanban, Handshake, LayoutDashboard, LogOut, Medal, Menu, MessageCircle, Moon, School, Sun } from "lucide-react";
+import { Bell, BookOpen, CalendarClock, CalendarDays, ClipboardList, CloudDownload, Compass, FolderKanban, Handshake, LayoutDashboard, LogOut, Medal, Menu, MessageCircle, Moon, School, Sun } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import { BrandLogo } from "@/components/brand-logo";
 import { Button } from "@/components/ui/button";
@@ -51,6 +51,7 @@ interface NavItem {
 const navItems: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/courses#my-courses", label: "My Courses", icon: BookOpen, sectionId: "my-courses" },
+  { href: "/offline-lessons", label: "Offline lessons", icon: CloudDownload },
   { href: "/projects", label: "Projects", icon: FolderKanban },
   { href: "/partners", label: "Become a Partner", icon: Handshake },
 ];

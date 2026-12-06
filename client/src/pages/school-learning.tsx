@@ -15,6 +15,7 @@ import {
   LessonContentPrintSheet,
   LessonPdfButton,
 } from "@/components/course/lesson-content-blocks";
+import { OfflineLessonControls } from "@/components/course/offline-lesson-controls";
 import { SchoolLearningResources } from "@/components/school/school-learning-resources";
 import { QuizMarkdownContent } from "@/components/quiz/quiz-markdown";
 import { LessonSpeechControls } from "@/components/course/lesson-speech-controls";
@@ -117,9 +118,9 @@ export default function SchoolLearningPage() {
   const { user, isAuthenticated } = useAuth();
   const queryClient = useQueryClient();
   const { toast } = useToast();
-  const [selectedSchoolId, setSelectedSchoolId] = useState("");
-  const [selectedCourseId, setSelectedCourseId] = useState("");
-  const [selectedLessonId, setSelectedLessonId] = useState("");
+  const [selectedSchoolId, setSelectedSchoolId] = useState(() => new URLSearchParams(window.location.search).get("schoolId") ?? "");
+  const [selectedCourseId, setSelectedCourseId] = useState(() => new URLSearchParams(window.location.search).get("courseId") ?? "");
+  const [selectedLessonId, setSelectedLessonId] = useState(() => new URLSearchParams(window.location.search).get("lessonId") ?? "");
   const [activePanel, setActivePanel] = useState<"courses" | "create-course" | "resources">("courses");
   const [courseTitle, setCourseTitle] = useState("");
   const [courseDescription, setCourseDescription] = useState("");
@@ -1081,7 +1082,23 @@ export default function SchoolLearningPage() {
                                 {activeModule && <p className="text-sm text-muted-foreground">{activeModule.title}</p>}
                                 <h2 className="text-xl font-bold">{activeLesson.title}</h2>
                               </div>
-                              <LessonPdfButton label="Print / save as PDF" />
+                              <div className="flex flex-wrap gap-2">
+                                <LessonPdfButton label="Print / save as PDF" />
+                                {!isSchoolStaff && user && selectedSchoolId && selectedCourseId && (
+                                  <OfflineLessonControls
+                                    ownerUserId={user.id}
+                                    source={{
+                                      kind: "school",
+                                      schoolId: selectedSchoolId,
+                                      courseId: selectedCourseId,
+                                      moduleId: activeLesson.id,
+                                    }}
+                                    offlineSheetKey={`school-${selectedSchoolId}-${selectedCourseId}-${activeLesson.id}`}
+                                    content={activeLesson.content}
+                                    contentBlocks={activeLesson.content_blocks}
+                                  />
+                                )}
+                              </div>
                             </div>
                             <LessonContentMetadata
                               blocks={activeLesson.content_blocks}
@@ -1110,6 +1127,7 @@ export default function SchoolLearningPage() {
                               content={activeLesson.content}
                               blocks={activeLesson.content_blocks}
                               videos={activeLesson.video_urls ?? []}
+                              offlineSheetKey={`school-${selectedSchoolId}-${selectedCourseId}-${activeLesson.id}`}
                             />
                             {isSchoolStaff ? (
                               <section className="no-print space-y-4 rounded-lg border p-4">

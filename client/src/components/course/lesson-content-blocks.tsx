@@ -380,6 +380,7 @@ export function LessonContentPrintSheet({
   videos,
   imageUrl,
   imageAlt,
+  offlineSheetKey,
 }: {
   title: string;
   content: string;
@@ -387,11 +388,12 @@ export function LessonContentPrintSheet({
   videos: string[];
   imageUrl?: string | null;
   imageAlt?: string | null;
+  offlineSheetKey?: string;
 }) {
   const interactiveBlocks = blocks?.filter((block) => block.type === "reveal" || block.type === "flashcard") ?? [];
 
   return createPortal(
-    <div className="lesson-print-sheet" aria-hidden="true">
+    <div className="lesson-print-sheet" aria-hidden="true" data-offline-sheet={offlineSheetKey}>
       <h1>{title}</h1>
       <LessonContentMetadata blocks={blocks} placement="objective" idPrefix="lesson-print" />
       <QuizMarkdownContent source={content} />

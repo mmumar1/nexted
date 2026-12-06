@@ -4,6 +4,7 @@ import { isSubscriptionActive } from "@shared/payment-plans";
 import { supabase } from "@/lib/supabase";
 import { mapSupabaseProfileToUser, type SupabaseProfile } from "@/lib/auth-utils";
 import { AppLoadingScreen } from "@/components/app-loading-screen";
+import { clearOfflineLessonBundles } from "@/lib/offline-lessons";
 
 interface AuthContextType {
   user: User | null;
@@ -29,6 +30,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const profileRequestId = useRef(0);
   const loadedUserId = useRef<string | null>(null);
+  const activeSessionUserId = useRef<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -90,12 +92,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "SIGNED_OUT" || !session) {
+        activeSessionUserId.current = null;
+        void clearOfflineLessonBundles().catch((error: unknown) => {
+          console.error("Could not clear offline lessons after sign-out:", error);
+        });
         profileRequestId.current++;
         loadedUserId.current = null;
         setUser(null);
         setIsLoading(false);
         return;
       }
+
+      if (activeSessionUserId.current && activeSessionUserId.current !== session.user.id) {
+        void clearOfflineLessonBundles().catch((error: unknown) => {
+          console.error("Could not clear offline lessons after account change:", error);
+        });
+      }
+      activeSessionUserId.current = session.user.id;
 
       if (event === "TOKEN_REFRESHED" && loadedUserId.current === session.user.id) return;
       loadSessionProfile(session.user.id, event === "SIGNED_IN");
@@ -147,6 +160,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     loadedUserId.current = null;
     setUser(null);
     setIsLoading(false);
+    void clearOfflineLessonBundles().catch((error: unknown) => {
+      console.error("Could not clear offline lessons after sign-out:", error);
+    });
     void supabase.auth.signOut().then(({ error }) => {
       if (error) {
         console.error("Failed to sign out from Supabase:", error);

@@ -23,7 +23,11 @@ import { Activity, Archive, BarChart3, BookOpen, CalendarDays, ClipboardList, Cl
 import { isInitialEmptyQuizQuestion, parseQuizCsv, type QuizCsvPreview } from "@/lib/quiz-csv";
 import { parseCourseDocx, type CourseImportParseResult } from "@/lib/docx-course-import";
 import type { CourseImportPayload } from "@shared/course-import";
-import type { LessonContentBlock } from "@shared/lesson-content";
+import {
+  lessonContentForSpeech,
+  splitInlineLessonContent,
+  type LessonContentBlock,
+} from "@shared/lesson-content";
 import { formatDateTimeForZone, localDateTimeToUtc } from "@shared/event-utils";
 import { getModuleDisplayLabel } from "@shared/module-utils";
 import { LessonContentBlockEditor } from "@/components/course/lesson-content-blocks";
@@ -1467,7 +1471,7 @@ function CourseImportPanel({
                       {lessons.map((lesson, lessonIndex) => (
                         <div key={`${lesson.title}-${lessonIndex}`}>
                           <p className="text-sm font-medium">Lesson {lesson.order}: {lesson.title}</p>
-                          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-2 text-xs text-muted-foreground">{lesson.content}</pre>
+                          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-background p-2 text-xs text-muted-foreground">{splitInlineLessonContent(lesson.content).map((segment) => segment.type === "video" ? `[Video: ${segment.url}]` : segment.content).join("")}</pre>
                           {!!lesson.contentBlocks?.length && (
                             <p className="mt-1 text-xs text-primary">
                               Lesson content: {lesson.contentBlocks.filter((block) => block.type === "objective").length} objective · {lesson.contentBlocks.filter((block) => block.type === "takeaway").length} takeaways · {lesson.contentBlocks.filter((block) => block.type === "source").length} sources · {lesson.contentBlocks.filter((block) => block.type === "reveal").length} reveal · {lesson.contentBlocks.filter((block) => block.type === "flashcard").length} flashcards
@@ -1548,7 +1552,7 @@ function ModulePanel({ courses, selectedCourseId, chooseCourse, onPreview, modul
           </div>
 
           <Field label="Content">
-            <QuizMarkdownEditor value={draft.content} onChange={(content) => setDraft({ ...draft, content })} placeholder="Write the lesson. Paste lists or LaTeX equations here." minHeight="min-h-56" enableImageInsert />
+            <QuizMarkdownEditor value={draft.content} onChange={(content) => setDraft({ ...draft, content })} placeholder="Write the lesson. Paste lists or LaTeX equations here." minHeight="min-h-56" enableImageInsert enableVideoInsert />
           </Field>
           <LessonContentBlockEditor
             value={draft.contentBlocks}
@@ -1556,7 +1560,7 @@ function ModulePanel({ courses, selectedCourseId, chooseCourse, onPreview, modul
           />
           <div className="-mt-2 space-y-2">
             <p className="text-sm text-muted-foreground">Preview the English narration using voices available in your browser. The student audio player reads the saved lesson text.</p>
-            <LessonSpeechControls source={draft.content} />
+            <LessonSpeechControls source={lessonContentForSpeech(draft.content, draft.contentBlocks)} />
           </div>
 
           <Field label="Additional module image URL (optional)">
@@ -1607,7 +1611,7 @@ function ModulePanel({ courses, selectedCourseId, chooseCourse, onPreview, modul
               </select>
             </Field>
             <div className="space-y-2">
-              <Label>Video links (YouTube)</Label>
+              <Label>Additional YouTube videos (shown after lesson)</Label>
               <div className="space-y-3">
                 {draft.videoUrls.map((videoUrl: string, index: number) => (
                   <div key={index} className="flex min-w-0 items-center gap-2">
@@ -1647,6 +1651,9 @@ function ModulePanel({ courses, selectedCourseId, chooseCourse, onPreview, modul
                 <Plus className="mr-2 h-4 w-4" />
                 Add video link
               </Button>
+              <p className="text-sm text-muted-foreground">
+                To place a video within the explanation, use the YouTube video control in Content.
+              </p>
             </div>
           </div>
 

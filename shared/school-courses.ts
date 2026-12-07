@@ -101,7 +101,7 @@ export const schoolPrivateCourseQuizQuestionSchema = quizQuestionSchema.extend({
 export const schoolPrivateCourseQuizSaveSchema = z.object({
   title: z.string().trim().min(1).max(200),
   passScore: z.number().int().min(1).max(100).default(70),
-  questions: z.array(schoolPrivateCourseQuizQuestionSchema).min(1).max(50),
+  questions: z.array(schoolPrivateCourseQuizQuestionSchema).min(5, "A lesson quiz needs at least 5 questions.").max(50),
 }).superRefine(({ questions }, context) => {
   if (new Set(questions.map((question) => question.id)).size !== questions.length) {
     context.addIssue({
@@ -182,6 +182,7 @@ export interface SchoolPrivateCourseLessonProgress {
   latestScore: number | null;
   latestTotal: number | null;
   latestPassed: boolean | null;
+  quizPassed: boolean;
 }
 
 export interface SchoolPrivateCourseStudentProgress {

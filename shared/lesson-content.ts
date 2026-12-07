@@ -78,6 +78,28 @@ export const lessonContentBlocksSchema = z.array(lessonContentBlockSchema).max(1
 
 export type LessonContentBlock = z.infer<typeof lessonContentBlockSchema>;
 
+export type InlineLessonContentSegment =
+  | { type: "text"; content: string }
+  | { type: "video"; url: string };
+
+export function splitInlineLessonContent(content: string): InlineLessonContentSegment[] {
+  const segments: InlineLessonContentSegment[] = [];
+  const inlineVideoPattern = /\{\{video:([^\r\n{}]+)\}\}/g;
+  let cursor = 0;
+  let match = inlineVideoPattern.exec(content);
+
+  while (match) {
+    const index = match.index;
+    if (index > cursor) segments.push({ type: "text", content: content.slice(cursor, index) });
+    segments.push({ type: "video", url: match[1].trim() });
+    cursor = index + match[0].length;
+    match = inlineVideoPattern.exec(content);
+  }
+
+  if (cursor < content.length) segments.push({ type: "text", content: content.slice(cursor) });
+  return segments.length ? segments : [{ type: "text", content }];
+}
+
 export function lessonContentForSpeech(
   content: string,
   blocks?: LessonContentBlock[] | null,
@@ -85,10 +107,15 @@ export function lessonContentForSpeech(
   const objective = blocks?.find((block) => block.type === "objective");
   const takeaways = blocks?.filter((block) => block.type === "takeaway") ?? [];
   const sources = blocks?.filter((block) => block.type === "source") ?? [];
+  const speechContent = splitInlineLessonContent(content)
+    .filter((segment): segment is Extract<InlineLessonContentSegment, { type: "text" }> => segment.type === "text")
+    .map((segment) => segment.content)
+    .join("")
+    .replace(/\n{3,}/g, "\n\n");
 
   return [
     objective?.type === "objective" ? `Learning objective: ${objective.content}` : "",
-    content,
+    speechContent,
     takeaways.length ? `Key takeaways:\n${takeaways.map((block) => block.content).join("\n")}` : "",
     sources.length ? `Sources:\n${sources.map((block) => block.content).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");

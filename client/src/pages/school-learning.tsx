@@ -17,9 +17,11 @@ import {
   LessonContentPrintSheet,
   LessonPdfButton,
 } from "@/components/course/lesson-content-blocks";
+import { LessonContentRenderer } from "@/components/course/lesson-content-renderer";
+import { LessonVideoList } from "@/components/course/lesson-video";
 import { OfflineLessonControls } from "@/components/course/offline-lesson-controls";
 import { SchoolLearningResources } from "@/components/school/school-learning-resources";
-import { QuizMarkdownContent } from "@/components/quiz/quiz-markdown";
+import { QuizMarkdownEditor } from "@/components/quiz/quiz-markdown";
 import { LessonSpeechControls } from "@/components/course/lesson-speech-controls";
 import { ModuleSidebar, type CourseModuleItem } from "@/components/course/module-sidebar";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -33,6 +35,7 @@ import {
   parseSchoolClassRosterCsv,
   type SchoolClass,
 } from "@shared/school-classes";
+import { getLockedSchoolLessonIds } from "@shared/school-course-progress";
 import type { SchoolWorkspace } from "@shared/schema";
 import type {
   SchoolPrivateCourseLessonProgress,
@@ -180,7 +183,7 @@ export default function SchoolLearningPage() {
   const [quizEditor, setQuizEditor] = useState<SchoolQuizEditorDraft>({
     title: "",
     passScore: "70",
-    questions: [createQuizQuestion()],
+    questions: Array.from({ length: 5 }, createQuizQuestion),
   });
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
   const [quizResult, setQuizResult] = useState<SchoolPrivateCourseQuizAttemptResult | null>(null);
@@ -293,11 +296,11 @@ export default function SchoolLearningPage() {
   const courseRootModules = useMemo(
     () => (courseDetail.data?.modules ?? [])
       .filter((module) => !module.parent_module_id)
-      .sort((left, right) => left.sort_order - right.sort_order),
+      .sort((left, right) => left.sort_order - right.sort_order || left.id.localeCompare(right.id)),
     [courseDetail.data?.modules],
   );
   const lessonModules = useMemo(() => {
-    const rootOrder = new Map(courseRootModules.map((module) => [module.id, module.sort_order]));
+    const rootOrder = new Map(courseRootModules.map((module, index) => [module.id, index]));
     return (courseDetail.data?.modules ?? [])
       .filter((module) => !!module.parent_module_id)
       .sort((left, right) =>
@@ -306,17 +309,32 @@ export default function SchoolLearningPage() {
         || left.id.localeCompare(right.id),
       );
   }, [courseDetail.data?.modules, courseRootModules]);
-  const activeLesson = lessonModules.find((module) => module.id === selectedLessonId) ?? lessonModules[0];
+  const lockedLessonIds = useMemo(
+    () => getLockedSchoolLessonIds(
+      lessonModules,
+      courseDetail.data?.quizzes ?? [],
+      courseDetail.data?.lessonProgress ?? {},
+    ),
+    [courseDetail.data?.lessonProgress, courseDetail.data?.quizzes, lessonModules],
+  );
+  const activeLesson = lessonModules.find((module) =>
+    module.id === selectedLessonId && (isSchoolStaff || !lockedLessonIds.has(module.id)),
+  ) ?? lessonModules.find((module) => isSchoolStaff || !lockedLessonIds.has(module.id)) ?? lessonModules[0];
   const activeModule = activeLesson
     ? courseDetail.data?.modules.find((module) => module.id === activeLesson.parent_module_id)
     : undefined;
-  const activeQuiz = courseDetail.data?.quizzes.find((quiz) => quiz.module_id === activeLesson?.id);
+  const activeQuiz = courseDetail.data?.quizzes.find((quiz) =>
+    quiz.module_id === activeLesson?.id && (isSchoolStaff || quiz.status === "published"),
+  );
   const activeLessonProgress = activeLesson
     ? courseDetail.data?.lessonProgress[activeLesson.id]
     : undefined;
   const activeLessonIndex = activeLesson ? lessonModules.findIndex((module) => module.id === activeLesson.id) : -1;
   const previousLesson = activeLessonIndex > 0 ? lessonModules[activeLessonIndex - 1] : undefined;
-  const nextLesson = activeLessonIndex >= 0 ? lessonModules[activeLessonIndex + 1] : undefined;
+  const nextLessonCandidate = activeLessonIndex >= 0 ? lessonModules[activeLessonIndex + 1] : undefined;
+  const nextLesson = nextLessonCandidate && (
+    isSchoolStaff || !lockedLessonIds.has(nextLessonCandidate.id)
+  ) ? nextLessonCandidate : undefined;
   const sidebarModules = useMemo<CourseModuleItem[]>(() => {
     if (!courseDetail.data) return [];
     const { course, modules, lessonProgress, quizzes } = courseDetail.data;
@@ -340,13 +358,15 @@ export default function SchoolLearningPage() {
         isCompleted: module.parent_module_id
           ? !!lessonStatus?.completedAt
           : childLessons.length > 0 && childLessons.every((lesson) => !!lessonProgress[lesson.id]?.completedAt),
-        isLocked: false,
+        isLocked: !isSchoolStaff && (module.parent_module_id
+          ? lockedLessonIds.has(module.id)
+          : childLessons.length > 0 && childLessons.every((lesson) => lockedLessonIds.has(lesson.id))),
         requiresSubscription: false,
         hasQuiz: quizzes.some((quiz) => quiz.module_id === module.id && quiz.status === "published"),
-        isQuizPassed: lessonStatus?.latestPassed === true,
+        isQuizPassed: lessonStatus?.quizPassed === true,
       };
     });
-  }, [courseDetail.data, lessonModules]);
+  }, [courseDetail.data, isSchoolStaff, lessonModules, lockedLessonIds]);
   const eligibleStudentRows = eligibleStudents.data?.students ?? [];
   const pickerDisplayPage = eligibleStudents.data
     ? Math.floor(eligibleStudents.data.offset / STUDENT_PICKER_PAGE_SIZE)
@@ -372,7 +392,7 @@ export default function SchoolLearningPage() {
           correctAnswer: "correctAnswer" in question ? question.correctAnswer : 1,
         })),
       }
-      : { title: "", passScore: "70", questions: [createQuizQuestion()] });
+      : { title: "", passScore: "70", questions: Array.from({ length: 5 }, createQuizQuestion) });
     setQuizAnswers({});
     setQuizResult(null);
   }, [selectedCourseId, activeLesson?.id]);
@@ -658,7 +678,7 @@ export default function SchoolLearningPage() {
     },
     onSuccess: async () => {
       await invalidateSelectedCourse();
-      toast({ title: "Lesson quiz archived", description: "Learners may now complete this lesson without a quiz." });
+      toast({ title: "Lesson quiz archived", description: "Learners may now continue without passing this quiz." });
     },
     onError: (error: Error) => toast({ title: "Could not archive quiz", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
@@ -677,21 +697,6 @@ export default function SchoolLearningPage() {
       await invalidateSelectedCourse();
     },
     onError: (error: Error) => toast({ title: "Could not submit quiz", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
-  });
-
-  const completePrivateLesson = useMutation({
-    mutationFn: () => {
-      if (!activeLesson) throw new Error("Choose a lesson to mark complete");
-      return apiRequest(
-        "POST",
-        `/api/schools/${selectedSchoolId}/learning/courses/${selectedCourseId}/modules/${activeLesson.id}/complete`,
-      );
-    },
-    onSuccess: async () => {
-      await invalidateSelectedCourse();
-      toast({ title: "Lesson completed" });
-    },
-    onError: (error: Error) => toast({ title: "Could not complete lesson", description: getSchoolApiErrorMessage(error), variant: "destructive" }),
   });
 
   const updateModule = (moduleId: string, update: Partial<DraftModule>) => {
@@ -739,6 +744,14 @@ export default function SchoolLearningPage() {
   };
 
   const selectLesson = (lessonId: string) => {
+    if (!isSchoolStaff && lockedLessonIds.has(lessonId)) {
+      toast({
+        title: "Lesson locked",
+        description: "Pass the previous lesson's quiz to continue.",
+        variant: "destructive",
+      });
+      return;
+    }
     setSelectedLessonId(lessonId);
     setQuizAnswers({});
     setQuizResult(null);
@@ -752,7 +765,10 @@ export default function SchoolLearningPage() {
       selectLesson(selectedModule.id);
       return;
     }
-    const firstLesson = lessonModules.find((lesson) => lesson.parent_module_id === selectedModule.id);
+    const firstLesson = lessonModules.find((lesson) =>
+      lesson.parent_module_id === selectedModule.id
+      && (isSchoolStaff || !lockedLessonIds.has(lesson.id)),
+    );
     if (firstLesson) selectLesson(firstLesson.id);
   };
 
@@ -1060,7 +1076,9 @@ export default function SchoolLearningPage() {
               <Card>
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2"><Plus className="h-5 w-5" />Create a private course</CardTitle>
-                  <CardDescription>Available to School Pro staff. Assign eligible students, active classes, or both.</CardDescription>
+                  <CardDescription>
+                    Available to School Pro staff. Assign eligible students, active classes, or both. Quizzes are expected for each lesson by default but remain optional; each quiz needs at least 5 questions, and passing one unlocks later lessons.
+                  </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-5">
                   <Button
@@ -1102,12 +1120,12 @@ export default function SchoolLearningPage() {
                                 </Button>
                               )}
                             </div>
-                            <Textarea
+                            <QuizMarkdownEditor
                               value={lesson.content}
                               maxLength={30_000}
                               placeholder="Write the lesson explanation. Markdown formatting is supported."
-                              aria-label={`Lesson ${lessonIndex + 1} explanation`}
-                              onChange={(event) => updateLesson(module.id, lesson.id, { content: event.currentTarget.value })}
+                              enableVideoInsert
+                              onChange={(content) => updateLesson(module.id, lesson.id, { content })}
                             />
                             <LessonContentBlockEditor
                               value={lesson.contentBlocks}
@@ -1720,18 +1738,18 @@ export default function SchoolLearningPage() {
                             </div>
                             {moduleEditDraft.isLesson && (
                               <>
-                                <Textarea
+                                <QuizMarkdownEditor
                                   value={moduleEditDraft.content}
                                   maxLength={30_000}
-                                  aria-label="Lesson explanation"
                                   placeholder="Write the lesson explanation. Markdown formatting is supported."
-                                  onChange={(event) => setModuleEditDraft({ ...moduleEditDraft, content: event.currentTarget.value })}
+                                  enableVideoInsert
+                                  onChange={(content) => setModuleEditDraft({ ...moduleEditDraft, content })}
                                 />
                                 <LessonContentBlockEditor
                                   value={moduleEditDraft.contentBlocks}
                                   onChange={(contentBlocks) => setModuleEditDraft({ ...moduleEditDraft, contentBlocks })}
                                 />
-                                <label className="grid gap-2 text-sm font-medium">YouTube video links (one per line)
+                                <label className="grid gap-2 text-sm font-medium">Additional YouTube videos (shown after the lesson)
                                   <Textarea
                                     value={moduleEditDraft.videoUrls}
                                     onChange={(event) => setModuleEditDraft({ ...moduleEditDraft, videoUrls: event.currentTarget.value })}
@@ -1807,20 +1825,20 @@ export default function SchoolLearningPage() {
                             <LessonSpeechControls
                               source={lessonContentForSpeech(activeLesson.content, activeLesson.content_blocks)}
                             />
-                            <QuizMarkdownContent source={activeLesson.content} enableImageLightbox />
+                            <LessonContentRenderer
+                              source={activeLesson.content}
+                              title={activeLesson.title}
+                              enableImageLightbox
+                            />
                             <LessonContentBlocks blocks={activeLesson.content_blocks} />
                             <LessonContentMetadata
                               blocks={activeLesson.content_blocks}
                               placement="supplementary"
                               idPrefix={`school-lesson-${activeLesson.id}`}
                             />
-                            {!!activeLesson.video_urls?.length && (
-                              <div className="no-print space-y-3">
-                                {activeLesson.video_urls.map((video) => (
-                                  <p key={video} className="break-all text-sm text-muted-foreground">Video: {video}</p>
-                                ))}
-                              </div>
-                            )}
+                            <div className="no-print">
+                              <LessonVideoList videos={activeLesson.video_urls ?? []} title={activeLesson.title} />
+                            </div>
                             <LessonContentPrintSheet
                               title={activeLesson.title}
                               content={activeLesson.content}
@@ -1833,7 +1851,7 @@ export default function SchoolLearningPage() {
                                 <div>
                                   <h3 className="font-semibold">Lesson quiz</h3>
                                   <p className="text-sm text-muted-foreground">
-                                    A passing attempt completes the lesson. Saving changes creates a new quiz revision.
+                                    Add at least 5 questions. Learners must pass to unlock the next lesson; saving changes creates a new quiz revision.
                                   </p>
                                 </div>
                                 {activeQuiz?.status === "archived" && (
@@ -1849,7 +1867,7 @@ export default function SchoolLearningPage() {
                                   <fieldset key={question.id} className="space-y-3 rounded-md bg-muted/30 p-3">
                                     <div className="flex items-center justify-between gap-2">
                                       <legend className="text-sm font-semibold">Question {questionIndex + 1}</legend>
-                                      {quizEditor.questions.length > 1 && (
+                                      {quizEditor.questions.length > 5 && (
                                         <Button
                                           type="button"
                                           variant="ghost"
@@ -1911,7 +1929,7 @@ export default function SchoolLearningPage() {
                                   </Button>
                                   <Button
                                     type="button"
-                                    disabled={savePrivateQuiz.isPending}
+                                    disabled={savePrivateQuiz.isPending || quizEditor.questions.length < 5}
                                     onClick={() => savePrivateQuiz.mutate()}
                                   >
                                     {savePrivateQuiz.isPending ? "Saving quiz…" : "Save quiz"}
@@ -1922,7 +1940,7 @@ export default function SchoolLearningPage() {
                                       variant="outline"
                                       disabled={archivePrivateQuiz.isPending}
                                       onClick={() => {
-                                        if (window.confirm("Archive this quiz? Learners can then complete this lesson without a quiz.")) {
+                                        if (window.confirm("Archive this quiz? Learners can then continue to later lessons without passing it.")) {
                                           archivePrivateQuiz.mutate();
                                         }
                                       }}
@@ -1986,7 +2004,7 @@ export default function SchoolLearningPage() {
                                     {submitPrivateQuiz.isPending ? "Checking answers…" : "Submit answers"}
                                   </Button>
                                 )}
-                                {quizResult && (
+                                {quizResult && !quizResult.passed && (
                                   <Button type="button" variant="outline" onClick={() => {
                                     setQuizAnswers({});
                                     setQuizResult(null);
@@ -2000,34 +2018,11 @@ export default function SchoolLearningPage() {
                                   </p>
                                 )}
                               </section>
-                            ) : (
-                              <section className="no-print space-y-3 rounded-lg border p-4">
-                                <div>
-                                  <h3 className="font-semibold">Track your progress</h3>
-                                  <p className="mt-1 text-sm text-muted-foreground">Completion is optional and does not restrict access to other lessons.</p>
-                                </div>
-                                {activeLessonProgress?.completedAt ? (
-                                  <p className="flex items-center gap-2 text-sm font-medium text-green-700 dark:text-green-400">
-                                    <CheckCircle2 className="h-4 w-4" />Lesson completed
-                                  </p>
-                                ) : (
-                                  <>
-                                    {!courseDetail.data?.canInteract && (
-                                      <p role="status" className="text-sm text-amber-700 dark:text-amber-400">
-                                        This is read-only grace access. Your school must renew or restore your assignment before progress can be saved.
-                                      </p>
-                                    )}
-                                    <Button
-                                      type="button"
-                                      disabled={!courseDetail.data?.canInteract || completePrivateLesson.isPending}
-                                      onClick={() => completePrivateLesson.mutate()}
-                                    >
-                                      {completePrivateLesson.isPending ? "Saving progress…" : "Mark lesson complete (optional)"}
-                                    </Button>
-                                  </>
-                                )}
-                              </section>
-                            )}
+                            ) : activeLessonProgress?.completedAt ? (
+                              <p className="no-print flex items-center gap-2 text-sm font-medium text-green-700 dark:text-green-400">
+                                <CheckCircle2 className="h-4 w-4" />Lesson completed
+                              </p>
+                            ) : null}
                             <nav aria-label="Lesson navigation" className="no-print flex flex-wrap items-center justify-between gap-3 border-t pt-4">
                               <Button
                                 type="button"
@@ -2048,6 +2043,16 @@ export default function SchoolLearningPage() {
                                 Next lesson<ArrowRight className="ml-2 h-4 w-4" />
                               </Button>
                             </nav>
+                            {!isSchoolStaff && activeQuiz?.status === "published" && activeLessonProgress?.quizPassed !== true && (
+                              <p className="no-print text-sm text-muted-foreground">
+                                Pass this lesson’s quiz to unlock the next lesson.
+                              </p>
+                            )}
+                            {!isSchoolStaff && !activeQuiz && !activeLessonProgress?.completedAt && (
+                              <p className="no-print text-sm text-muted-foreground">
+                                This lesson has no quiz. It remains accessible, but its completion is not tracked.
+                              </p>
+                            )}
                           </article>
                           </>
                         )}

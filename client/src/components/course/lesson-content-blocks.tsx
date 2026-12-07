@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { QuizMarkdownContent } from "@/components/quiz/quiz-markdown";
+import { LessonContentRenderer } from "@/components/course/lesson-content-renderer";
 
 const printableImageTimeoutMs = 12_000;
 
@@ -453,7 +454,7 @@ export function LessonContentPrintSheet({
     <div className="lesson-print-sheet" aria-hidden="true" data-offline-sheet={offlineSheetKey}>
       <h1>{title}</h1>
       <LessonContentMetadata blocks={blocks} placement="objective" idPrefix="lesson-print" />
-      <QuizMarkdownContent source={content} />
+      <LessonContentRenderer source={content} mode="print" title={title} />
       {imageUrl && (
         <figure className="lesson-print-image">
           <img src={imageUrl} alt={imageAlt ?? ""} />

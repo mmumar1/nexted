@@ -50,6 +50,7 @@ import {
   schoolPrivateCourseQuizSaveSchema,
   schoolPrivateCourseQuizSubmissionSchema,
 } from "../shared/school-courses.js";
+import { getLockedSchoolLessonIds } from "../shared/school-course-progress.js";
 import {
   schoolClassCreateSchema,
   schoolClassJoinCodeSchema,
@@ -1811,6 +1812,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         latestScore: number | null;
         latestTotal: number | null;
         latestPassed: boolean | null;
+        quizPassed: boolean;
       }> = {};
       let canInteract = isStaff;
       if (!isStaff) {
@@ -1862,6 +1864,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             latestScore: latestAttempt?.score ?? null,
             latestTotal: latestAttempt?.total_questions ?? null,
             latestPassed: latestAttempt?.passed ?? null,
+            quizPassed: moduleAttempts.some((attempt) => attempt.passed),
           };
         }
         quizzes = quizzes.map((quiz) => ({
@@ -1890,7 +1893,36 @@ export async function registerRoutes(app: Express): Promise<Server> {
         rosterStudentIds = (roster.data ?? []).map((row) => row.student_id);
         classTargetIds = (classTargets.data ?? []).map((target) => target.class_id);
       }
-      return res.json({ course, modules: modules ?? [], quizzes, lessonProgress, canInteract, rosterStudentIds, classTargetIds });
+      const studentLessonLocks = new Set<string>();
+      if (!isStaff) {
+        const orderedRoots = (modules ?? [])
+          .filter((module) => !module.parent_module_id)
+          .sort((left, right) => left.sort_order - right.sort_order || left.id.localeCompare(right.id));
+        const rootOrder = new Map(orderedRoots.map((module, index) => [module.id, index]));
+        const orderedLessons = (modules ?? [])
+          .filter((module) => !!module.parent_module_id)
+          .sort((left, right) =>
+            (rootOrder.get(left.parent_module_id ?? "") ?? 0) - (rootOrder.get(right.parent_module_id ?? "") ?? 0)
+            || left.sort_order - right.sort_order
+            || left.id.localeCompare(right.id),
+          );
+        getLockedSchoolLessonIds(orderedLessons, quizzes, lessonProgress).forEach((id) => studentLessonLocks.add(id));
+      }
+      const visibleModules = (modules ?? []).map((module) => studentLessonLocks.has(module.id)
+        ? { ...module, content: "", content_blocks: null, video_urls: [] }
+        : module);
+      const visibleQuizzes = quizzes.map((quiz) => studentLessonLocks.has(quiz.module_id)
+        ? { ...quiz, questions: [] }
+        : quiz);
+      return res.json({
+        course,
+        modules: visibleModules,
+        quizzes: visibleQuizzes,
+        lessonProgress,
+        canInteract,
+        rosterStudentIds,
+        classTargetIds,
+      });
     } catch (error) {
       console.error("Could not load school private course:", error);
       return res.status(500).json({ error: "Could not load school course" });
@@ -2235,6 +2267,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (/active School Pro course access/i.test(error.message)) return res.status(403).json({ error: error.message });
         if (/quiz not found|lesson not found/i.test(error.message)) return res.status(404).json({ error: error.message });
         if (/invalid quiz answers|answers must be an object/i.test(error.message)) return res.status(400).json({ error: error.message });
+        if (/pass previous lesson quizzes/i.test(error.message)) return res.status(409).json({ error: error.message });
         throw new Error(error.message);
       }
       return res.json(result);
@@ -2264,7 +2297,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (error) {
         if (/active School Pro course access/i.test(error.message)) return res.status(403).json({ error: error.message });
         if (/lesson not found/i.test(error.message)) return res.status(404).json({ error: error.message });
-        if (/pass this lesson quiz/i.test(error.message)) return res.status(409).json({ error: error.message });
+        if (/pass (this lesson quiz|previous lesson quizzes)/i.test(error.message)) return res.status(409).json({ error: error.message });
         throw new Error(error.message);
       }
       return res.json({ completedAt });
@@ -2354,6 +2387,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             latestScore: latestAttempt?.score ?? null,
             latestTotal: latestAttempt?.total_questions ?? null,
             latestPassed: latestAttempt?.passed ?? null,
+            quizPassed: attemptsForLesson.some((attempt) => attempt.passed),
           };
         });
         const completedLessons = studentLessons.filter((lesson) => lesson.completedAt).length;
@@ -5204,6 +5238,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (moduleError) throw new Error(moduleError.message);
         if (!module || !module.parent_module_id) {
           return res.status(404).json({ error: "School lesson not found" });
+        }
+        const { data: prerequisitesPassed, error: prerequisitesError } = await client.rpc(
+          "school_private_course_lesson_prerequisites_passed",
+          {
+            p_course_id: source.data.courseId,
+            p_module_id: module.id,
+            p_student_id: requester.id,
+          },
+        );
+        if (prerequisitesError) throw new Error(prerequisitesError.message);
+        if (!prerequisitesPassed) {
+          return res.status(403).json({ error: "Pass previous lesson quizzes before downloading this lesson" });
         }
         lesson = {
           courseTitle: course.title,

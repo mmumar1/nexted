@@ -8,10 +8,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { normalizeYouTubeEmbedUrl } from "@/lib/video";
 import { getModuleDisplayLabel } from "@/lib/module-utils";
-import { QuizMarkdownContent } from "@/components/quiz/quiz-markdown";
+import { LessonContentRenderer } from "@/components/course/lesson-content-renderer";
 import { LessonSpeechControls } from "@/components/course/lesson-speech-controls";
+import { LessonVideoList } from "@/components/course/lesson-video";
 import { lessonContentForSpeech } from "@shared/lesson-content";
 import {
   LessonContentBlocks,
@@ -52,13 +52,11 @@ export function ModuleContent({
   onUpgrade,
   onRedeemCoupon,
 }: ModuleContentProps) {
-  const videoEmbeds = (module.videoUrls?.length
+  const lessonVideos = (module.videoUrls?.length
     ? module.videoUrls
     : module.videoUrl
       ? [module.videoUrl]
-      : [])
-    .map((videoUrl) => normalizeYouTubeEmbedUrl(videoUrl))
-    .filter((embedUrl): embedUrl is string => !!embedUrl);
+      : []);
   const moduleLabel = getModuleDisplayLabel(module, [previousModule ?? module, nextModule ?? module, module].filter(Boolean) as Module[]);
 
   return (
@@ -82,7 +80,12 @@ export function ModuleContent({
           />
           <LessonSpeechControls source={lessonContentForSpeech(module.content, module.contentBlocks)} />
           <section aria-label="Lesson explanation" className="lesson-reading-content">
-            <QuizMarkdownContent source={module.content} enableImageLightbox size="base" />
+            <LessonContentRenderer
+              source={module.content}
+              title={module.title}
+              enableImageLightbox
+              size="base"
+            />
             <LessonContentBlocks blocks={module.contentBlocks} />
           </section>
           <LessonContentMetadata
@@ -99,28 +102,7 @@ export function ModuleContent({
             />
           )}
 
-          {videoEmbeds.length > 0 && (
-            <div className="mt-8 space-y-6" aria-label="Module videos">
-              {videoEmbeds.map((embedUrl, index) => (
-                <section key={`${embedUrl}-${index}`} className="space-y-2">
-                  <h3 className="text-sm font-medium text-muted-foreground">Video {index + 1}</h3>
-                  <div className="w-full overflow-hidden rounded-lg border bg-black shadow-sm">
-                    <div className="aspect-video">
-                      <iframe
-                        className="h-full w-full"
-                        src={embedUrl}
-                        title={`${module.title} - Video ${index + 1}`}
-                        loading="lazy"
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                        referrerPolicy="strict-origin-when-cross-origin"
-                        allowFullScreen
-                      />
-                    </div>
-                  </div>
-                </section>
-              ))}
-            </div>
-          )}
+          <LessonVideoList videos={lessonVideos} title={module.title} />
 
           {module.hasQuiz && (
             <InlineModuleQuiz

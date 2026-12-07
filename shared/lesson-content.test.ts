@@ -1,6 +1,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { lessonContentBlocksSchema, lessonContentForSpeech } from "./lesson-content.js";
+import {
+  lessonContentBlocksSchema,
+  lessonContentForSpeech,
+  splitInlineLessonContent,
+} from "./lesson-content.js";
 
 describe("lesson content blocks", () => {
   it("accepts lesson metadata, reveal, and flashcard blocks", () => {
@@ -36,6 +40,26 @@ describe("lesson content blocks", () => {
         { type: "source", content: "A trusted reference." },
       ]),
       "Learning objective: Explain the concept.\n\nLesson body.\n\nKey takeaways:\nRemember the key idea.\n\nSources:\nA trusted reference.",
+    );
+  });
+
+  it("splits inline video markers while preserving surrounding lesson text", () => {
+    assert.deepEqual(splitInlineLessonContent(
+      "First paragraph.\n\n{{video:https://youtu.be/abc123}}\n\nSecond paragraph.",
+    ), [
+      { type: "text", content: "First paragraph.\n\n" },
+      { type: "video", url: "https://youtu.be/abc123" },
+      { type: "text", content: "\n\nSecond paragraph." },
+    ]);
+    assert.deepEqual(splitInlineLessonContent("No video here."), [
+      { type: "text", content: "No video here." },
+    ]);
+  });
+
+  it("omits inline video markers from narration", () => {
+    assert.equal(
+      lessonContentForSpeech("Before.\n\n{{video:https://youtu.be/abc123}}\n\nAfter."),
+      "Before.\n\nAfter.",
     );
   });
 

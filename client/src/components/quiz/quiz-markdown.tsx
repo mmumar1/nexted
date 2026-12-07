@@ -6,12 +6,16 @@ import remarkMath from "remark-math";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
 import rehypeKatex from "rehype-katex";
-import { Bold, Eye, ImagePlus, Italic, List, ListOrdered, Pencil, Sigma } from "lucide-react";
+import { Bold, Eye, ImagePlus, Italic, List, ListOrdered, Pencil, Sigma, Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { normalizeMathDelimiters } from "@/lib/quiz-markdown";
+import { normalizeYouTubeEmbedUrl } from "@/lib/video";
+import { splitInlineLessonContent } from "@shared/lesson-content";
+import { youtubeVideoUrlSchema } from "@shared/schema";
+import { LessonVideoEmbed } from "@/components/course/lesson-video";
 
 function MarkdownImage({ src, alt = "", enableLightbox = false }: ComponentProps<"img"> & { enableLightbox?: boolean }) {
   const [open, setOpen] = useState(false);
@@ -86,13 +90,24 @@ interface QuizMarkdownEditorProps {
   placeholder?: string;
   minHeight?: string;
   enableImageInsert?: boolean;
+  enableVideoInsert?: boolean;
+  maxLength?: number;
 }
 
-export function QuizMarkdownEditor({ value, onChange, placeholder, minHeight = "min-h-40", enableImageInsert = false }: QuizMarkdownEditorProps) {
+export function QuizMarkdownEditor({
+  value,
+  onChange,
+  placeholder,
+  minHeight = "min-h-40",
+  enableImageInsert = false,
+  enableVideoInsert = false,
+  maxLength,
+}: QuizMarkdownEditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [preview, setPreview] = useState(false);
   const [imageUrl, setImageUrl] = useState("");
   const [imageAlt, setImageAlt] = useState("");
+  const [videoUrl, setVideoUrl] = useState("");
 
   const insertImage = () => {
     const textarea = textareaRef.current;
@@ -117,6 +132,30 @@ export function QuizMarkdownEditor({ value, onChange, placeholder, minHeight = "
     onChange(nextValue);
     setImageUrl("");
     setImageAlt("");
+    requestAnimationFrame(() => {
+      const cursor = start + inserted.length;
+      textarea.focus();
+      textarea.setSelectionRange(cursor, cursor);
+    });
+  };
+
+  const insertVideo = () => {
+    const textarea = textareaRef.current;
+    if (
+      !textarea
+      || !youtubeVideoUrlSchema.safeParse(videoUrl).success
+      || !normalizeYouTubeEmbedUrl(videoUrl)
+    ) return;
+
+    const start = textarea.selectionStart;
+    const end = textarea.selectionEnd;
+    const marker = `{{video:${videoUrl.trim()}}}`;
+    const prefix = start > 0 && value[start - 1] !== "\n" ? "\n\n" : "";
+    const suffix = end < value.length && value[end] !== "\n" ? "\n\n" : "";
+    const inserted = `${prefix}${marker}${suffix}`;
+    const nextValue = `${value.slice(0, start)}${inserted}${value.slice(end)}`;
+    onChange(nextValue);
+    setVideoUrl("");
     requestAnimationFrame(() => {
       const cursor = start + inserted.length;
       textarea.focus();
@@ -206,14 +245,47 @@ export function QuizMarkdownEditor({ value, onChange, placeholder, minHeight = "
           </Button>
         </div>
       )}
+      {enableVideoInsert && (
+        <div className="grid gap-2 border-b p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+          <label className="grid gap-1 text-sm font-medium">
+            YouTube video URL
+            <Input
+              type="url"
+              value={videoUrl}
+              onChange={(event) => setVideoUrl(event.target.value)}
+              placeholder="https://youtu.be/..."
+              aria-label="YouTube video URL to insert"
+            />
+          </label>
+          <Button
+            type="button"
+            variant="outline"
+            className="gap-2"
+            onClick={insertVideo}
+            disabled={
+              preview
+              || !youtubeVideoUrlSchema.safeParse(videoUrl).success
+              || !normalizeYouTubeEmbedUrl(videoUrl)
+            }
+          >
+            <Video className="h-4 w-4" />
+            Insert video here
+          </Button>
+        </div>
+      )}
       {preview ? (
         <div className={`${minHeight} p-3`}>
-          {value.trim() ? <QuizMarkdownContent source={value} /> : <p className="text-sm text-muted-foreground">Nothing to preview yet.</p>}
+          {value.trim()
+            ? splitInlineLessonContent(value).map((segment, index) => segment.type === "text"
+              ? <QuizMarkdownContent key={`preview-text-${index}`} source={segment.content} />
+              : <div key={`preview-video-${index}`} className="my-6"><LessonVideoEmbed url={segment.url} title={`Lesson video preview ${index + 1}`} /></div>)
+            : <p className="text-sm text-muted-foreground">Nothing to preview yet.</p>}
         </div>
       ) : (
         <Textarea
           ref={textareaRef}
           value={value}
+          maxLength={maxLength}
           onChange={(event) => onChange(event.target.value)}
           placeholder={placeholder}
           className={`${minHeight} resize-y rounded-none border-0 font-mono text-sm shadow-none focus-visible:ring-0`}

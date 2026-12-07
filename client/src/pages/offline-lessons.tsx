@@ -10,7 +10,7 @@ import {
   LessonPdfButton,
 } from "@/components/course/lesson-content-blocks";
 import { LessonSpeechControls } from "@/components/course/lesson-speech-controls";
-import { QuizMarkdownContent } from "@/components/quiz/quiz-markdown";
+import { LessonContentRenderer } from "@/components/course/lesson-content-renderer";
 import {
   deleteOfflineLessonBundle,
   getOfflineLessonBundle,
@@ -237,7 +237,12 @@ export function OfflineLessonPage() {
           <article className="lesson-content-area space-y-5">
             <LessonContentMetadata blocks={bundle.contentBlocks} placement="objective" idPrefix={`offline-${bundle.id}`} />
             <LessonSpeechControls source={lessonContentForSpeech(bundle.content, bundle.contentBlocks)} />
-            <QuizMarkdownContent source={bundle.content} enableImageLightbox />
+            <LessonContentRenderer
+              source={bundle.content}
+              mode="offline"
+              title={bundle.lessonTitle}
+              enableImageLightbox
+            />
             <LessonContentBlocks blocks={bundle.contentBlocks} />
             <LessonContentMetadata blocks={bundle.contentBlocks} placement="supplementary" idPrefix={`offline-${bundle.id}`} />
             {bundle.imageUrl && (

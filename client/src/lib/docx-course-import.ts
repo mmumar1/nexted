@@ -394,7 +394,9 @@ export async function parseCourseDocx(file: File): Promise<CourseImportParseResu
         errors.push(`Unsupported video URL: ${videoUrl}. Use a YouTube video link.`);
         continue;
       }
-      modules[currentLessonIndex].videoUrls.push(videoUrl);
+      const lesson = modules[currentLessonIndex];
+      lesson.videoUrls.push(videoUrl);
+      lesson.content += `${lesson.content ? "\n\n" : ""}{{video:${videoUrl}}}`;
       continue;
     }
 
@@ -420,7 +422,11 @@ export async function parseCourseDocx(file: File): Promise<CourseImportParseResu
     if (module.videoUrls.length > 5) errors.push(`Lesson "${module.title}" has more than five Video: links.`);
   });
 
-  const candidate = { title, description, modules };
+  const candidate = {
+    title,
+    description,
+    modules: modules.map((module) => ({ ...module, videoUrls: [] })),
+  };
   const validation = courseImportPayloadSchema.safeParse(candidate);
   errors.push(...validationMessages(validation));
   if (errors.length || !validation.success) return { course: null, errors, warnings };

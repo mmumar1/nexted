@@ -141,22 +141,30 @@ describe("school private course input", () => {
       correctAnswer: 2,
       explanation: "Mitochondria produce most usable cellular energy.",
     };
+    const quizQuestions = Array.from({ length: 5 }, (_, index) => ({
+      ...quizQuestion,
+      id: `2dacdd45-560d-4c45-8cd2-638fceccdd6${index}`,
+    }));
     assert.equal(schoolPrivateCourseQuizSaveSchema.safeParse({
       title: "Cell quiz",
-      questions: [quizQuestion],
+      questions: quizQuestions,
     }).success, true);
     assert.equal(schoolPrivateCourseQuizSaveSchema.safeParse({
       title: "Cell quiz",
-      questions: [quizQuestion, quizQuestion],
+      questions: quizQuestions.slice(0, 4),
     }).success, false);
     assert.equal(schoolPrivateCourseQuizSaveSchema.safeParse({
       title: "Cell quiz",
-      questions: [{ ...quizQuestion, question: " " }],
+      questions: [quizQuestion, quizQuestion, ...quizQuestions.slice(2)],
+    }).success, false);
+    assert.equal(schoolPrivateCourseQuizSaveSchema.safeParse({
+      title: "Cell quiz",
+      questions: quizQuestions.map((question, index) => index ? question : { ...question, question: " " }),
     }).success, false);
     assert.equal(schoolPrivateCourseQuizSaveSchema.safeParse({
       title: "Cell quiz",
       passScore: 101,
-      questions: [quizQuestion],
+      questions: quizQuestions,
     }).success, false);
     assert.equal(schoolPrivateCourseQuizSubmissionSchema.safeParse({
       answers: { [quizQuestion.id]: 2 },

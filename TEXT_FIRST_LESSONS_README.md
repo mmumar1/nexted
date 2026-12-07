@@ -1,16 +1,15 @@
 # Text-First Lessons, Offline Downloads, and AI Explainer
 
-This document describes Learnpedia's lesson experience built around readable lesson content, optional offline study, and an optional AI Explainer. Stage 1 is complete apart from cross-device print QA. Stage 2 offline downloads are implemented and pending verification; the AI Explainer is not yet available.
+This document describes Learnpedia's lesson experience built around readable lesson content, optional inline video, offline study, and an optional AI Explainer. Stage 1 is complete apart from cross-device print QA. Stage 2 offline downloads are implemented and pending verification; the AI Explainer is not yet available.
 
 ## Product direction
 
 Keep Learnpedia's course, module, and lesson hierarchy. A student opens a lesson and can move through its learning material without needing a video. The lesson experience is organized into these views:
 
-- **Lesson:** the saved lesson explanation, learning objectives, diagrams, takeaways, sources, flashcards, and quiz where available.
+- **Lesson:** the saved lesson explanation, learning objectives, diagrams, takeaways, sources, flashcards, optional inline videos, and quiz where available.
 - **AI Explainer:** an optional, online assistant for asking about the current lesson and requesting simpler explanations, examples, or guided follow-up.
-- **Videos:** a later, optional view for lessons that have video resources. A lesson remains complete without video.
 
-The Lesson view is the default. Keep module navigation, completion, enrollment, and subscription checks consistent with the existing course experience. On small screens, make the views easy to switch between without hiding the lesson title, progress, or next/previous module navigation.
+The Lesson view is the default. Teachers can insert supported YouTube videos at the cursor within the lesson explanation; existing video links that appear after the explanation remain supported. A lesson remains readable without video. Keep module navigation, completion, enrollment, and subscription checks consistent with the existing course experience.
 
 The goal is to make the explanation the primary learning material, reduce dependence on video, support students with limited data, and give teachers a repeatable lesson format. Do not require teachers to create or locate a video for every lesson.
 
@@ -21,7 +20,8 @@ The goal is to make the explanation the primary learning material, reduce depend
 - Student lessons include browser-generated narration controls for the explanation and its objective, takeaways, and sources. This does not create a downloadable audio file; voice availability depends on the device and browser.
 - The public lesson view includes its quiz inline when one is configured. School lessons retain their existing course and quiz access behavior.
 - Markdown images and a separate module image are included in the print sheet. Image alt text is used for accessible descriptions and PDF captions; the print action waits for images and reports failures.
-- Videos currently render in the module content view when video URLs are present.
+- Public and School Pro lesson editors can insert supported YouTube videos at a selected position in Markdown text. Existing separately stored video URLs still render after the lesson for backwards compatibility.
+- Inline video embeds are online-only. Saved lessons show a clear notice that video playback is not included in the offline bundle; print output includes a usable video link at the video's position.
 - Students can open the browser/device print flow to print or save the lesson as a PDF. The exact save/share option depends on the browser and device.
 - Course and module access is authorization-sensitive. Offline copies and AI requests must not bypass existing access checks.
 - Capacitor is not yet configured. A mobile wrapper alone would not provide offline support.
@@ -154,15 +154,15 @@ The AI Explainer is an optional learning aid, not the authority for course conte
 - Evaluate response quality and provider costs before expanding availability.
 - Keep the lesson readable and usable when AI is unavailable or disabled.
 
-### Later: Optional video view
+### Optional video support
 
-- Add a Videos view only when a lesson has approved video resources.
-- Keep video optional and clearly separate from the core explanation. Avoid downloading video by default; make any future video download an explicit, size-visible choice.
+- Keep video optional and clearly subordinate to the core explanation. Avoid downloading video by default; make any future video download an explicit, size-visible choice.
 - Review captions, transcripts, playback controls, data use, hosting cost, and access permissions before release.
 
 ## Initial acceptance criteria
 
 - A student can follow course → module → lesson navigation and see a complete text-first lesson without opening a video or AI view.
+- A teacher can insert an optional YouTube video between lesson text sections, and students can view it inline without disrupting the surrounding Markdown.
 - Existing module content, flashcards, quiz entry points, progress indicators, and access rules continue to work.
 - Lesson view switching and portrait reveal/flash cards work with keyboard, screen reader, and touch at mobile and desktop sizes; cards show all permitted text without internal scrollbars and two-card layouts do not reserve an unused column.
 - A downloaded lesson opens with the device offline and reports its status and approximate size; removing it releases the local copy without deleting the server lesson.

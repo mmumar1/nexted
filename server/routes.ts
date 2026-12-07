@@ -76,7 +76,12 @@ import { createSupabaseAdminClient, createSupabaseAuthClient } from "./supabase-
 import { compareModuleOrder, isModuleWithinFreeTopLevelTier } from "../shared/module-utils.js";
 import { normalizeQuizQuestionIndex } from "../shared/quiz-utils.js";
 import { isValidTimeZone } from "../shared/event-utils.js";
-import { canAccessCourseConversation, canStartCourseConversation, isMessagingStaffRole } from "./messaging-utils.js";
+import {
+  canAccessCourseConversation,
+  canAccessSchoolPrivateCourseConversation,
+  canStartCourseConversation,
+  isMessagingStaffRole,
+} from "./messaging-utils.js";
 import {
   cbtAttemptRequestSchema,
   scoreCbtAttempt,
@@ -609,6 +614,77 @@ export async function registerRoutes(app: Express): Promise<Server> {
     if (entitlementError) throw new Error(entitlementError.message);
     return previousEntitlement?.plan === "pro"
       && new Date(previousEntitlement.ends_at).getTime() + 28 * 24 * 60 * 60 * 1000 > now;
+  };
+
+  const getSchoolPrivateCourseConversation = async (conversationId: string, requesterId: string) => {
+    const client = createSupabaseAdminClient();
+    const { data: row, error } = await client
+      .from("school_private_course_conversations")
+      .select("id,course_id,student_id,created_at,updated_at,course:school_private_courses!inner(id,school_id,title,created_by)")
+      .eq("id", conversationId)
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    if (!row) return undefined;
+
+    const course = Array.isArray(row.course) ? row.course[0] : row.course;
+    if (!course) return undefined;
+    let canParticipate = false;
+    if (row.student_id === requesterId) {
+      const membership = await storage.getSchoolMembership(course.school_id, requesterId);
+      const hasCourseAccess = membership?.role === "student"
+        && await canStudentReadSchoolCourse(course.school_id, course.id, requesterId);
+      canParticipate = canAccessSchoolPrivateCourseConversation({
+        requesterId,
+        studentId: row.student_id,
+        instructorId: course.created_by,
+        membershipRole: membership?.role ?? null,
+        schoolIsActive: true,
+        hasCourseAccess: !!hasCourseAccess,
+        hasActiveTeacherSeat: false,
+      });
+    } else if (course.created_by === requesterId) {
+      const [membership, school, teacherSeat] = await Promise.all([
+        storage.getSchoolMembership(course.school_id, requesterId),
+        client.from("schools").select("status").eq("id", course.school_id).maybeSingle(),
+        client.from("school_seat_assignments")
+          .select("user_id")
+          .eq("school_id", course.school_id)
+          .eq("user_id", requesterId)
+          .eq("role", "teacher")
+          .eq("status", "active")
+          .maybeSingle(),
+      ]);
+      if (school.error) throw new Error(school.error.message);
+      if (teacherSeat.error) throw new Error(teacherSeat.error.message);
+      canParticipate = canAccessSchoolPrivateCourseConversation({
+        requesterId,
+        studentId: row.student_id,
+        instructorId: course.created_by,
+        membershipRole: membership?.role ?? null,
+        schoolIsActive: school.data?.status === "active",
+        hasCourseAccess: false,
+        hasActiveTeacherSeat: !!teacherSeat.data,
+      });
+    }
+    if (!canParticipate) return undefined;
+
+    const { data: participants, error: participantsError } = await client
+      .from("profiles")
+      .select("id,full_name")
+      .in("id", [row.student_id, course.created_by]);
+    if (participantsError) throw new Error(participantsError.message);
+    const names = new Map((participants ?? []).map((profile) => [profile.id, profile.full_name]));
+    return {
+      id: row.id,
+      courseId: row.course_id,
+      courseTitle: course.title,
+      studentId: row.student_id,
+      studentName: names.get(row.student_id) ?? "Student",
+      instructorId: course.created_by,
+      instructorName: names.get(course.created_by) ?? "Course instructor",
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
   };
 
   app.post("/api/admin/partnership-interests/:id/approve", async (req, res) => {
@@ -3126,17 +3202,133 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/messages", async (req, res) => {
     try {
-      const requester = await requireAuthenticatedMessagingUser(req, res);
+      const requester = await requireAuthenticatedProfile(req, res);
       if (!requester) return;
       const conversations = await storage.getCourseConversationsForUser(requester.id);
       const accessible = await Promise.all(conversations.map(async (conversation) => {
         const course = await storage.getCourse(conversation.courseId);
         return course && canAccessCourseConversation(requester, conversation, course) ? conversation : null;
       }));
-      res.json(accessible.filter((conversation) => conversation !== null));
+      const client = createSupabaseAdminClient();
+      const [studentThreads, instructorThreads] = await Promise.all([
+        client.from("school_private_course_conversations")
+          .select("id")
+          .eq("student_id", requester.id)
+          .order("updated_at", { ascending: false })
+          .limit(50),
+        client.from("school_private_course_conversations")
+          .select("id,course:school_private_courses!inner(created_by)")
+          .eq("course.created_by", requester.id)
+          .order("updated_at", { ascending: false })
+          .limit(50),
+      ]);
+      if (studentThreads.error) throw new Error(studentThreads.error.message);
+      if (instructorThreads.error) throw new Error(instructorThreads.error.message);
+      const schoolConversationIds = Array.from(new Set([
+        ...(studentThreads.data ?? []).map((thread) => thread.id),
+        ...(instructorThreads.data ?? []).map((thread) => thread.id),
+      ]));
+      const schoolConversations = (await Promise.all(
+        schoolConversationIds.map((id) => getSchoolPrivateCourseConversation(id, requester.id)),
+      )).filter((conversation) => conversation !== undefined);
+      let schoolUnreadCounts = new Map<string, number>();
+      if (schoolConversationIds.length) {
+        const { data: unreadMessages, error: unreadError } = await client
+          .from("school_private_course_messages")
+          .select("conversation_id")
+          .in("conversation_id", schoolConversationIds)
+          .neq("sender_id", requester.id)
+          .is("read_at", null);
+        if (unreadError) throw new Error(unreadError.message);
+        schoolUnreadCounts = new Map();
+        for (const message of unreadMessages ?? []) {
+          schoolUnreadCounts.set(message.conversation_id, (schoolUnreadCounts.get(message.conversation_id) ?? 0) + 1);
+        }
+      }
+      res.json([
+        ...accessible.filter((conversation) => conversation !== null),
+        ...schoolConversations.map((conversation) => ({
+          ...conversation,
+          unreadCount: schoolUnreadCounts.get(conversation.id) ?? 0,
+        })),
+      ].sort((left, right) => new Date(right.updatedAt).getTime() - new Date(left.updatedAt).getTime()));
     } catch (error) {
       console.error("Failed to fetch course conversations:", error);
       res.status(500).json({ error: "Failed to fetch messages" });
+    }
+  });
+
+  app.post("/api/messages/school-course/:schoolId/:courseId", async (req, res) => {
+    const requester = await requireAuthenticatedProfile(req, res);
+    if (!requester) return;
+    const schoolId = schoolIdSchema.safeParse(req.params.schoolId);
+    const courseId = z.string().uuid().safeParse(req.params.courseId);
+    if (!schoolId.success || !courseId.success) {
+      return res.status(400).json({ error: "Invalid school or course ID" });
+    }
+
+    try {
+      const client = createSupabaseAdminClient();
+      const membership = await storage.getSchoolMembership(schoolId.data, requester.id);
+      if (!membership || membership.role !== "student") {
+        return res.status(403).json({ error: "Active student school membership required" });
+      }
+      const { data: course, error } = await client
+        .from("school_private_courses")
+        .select("id,school_id,created_by")
+        .eq("id", courseId.data)
+        .eq("school_id", schoolId.data)
+        .maybeSingle();
+      if (error) throw new Error(error.message);
+      if (!course || course.created_by === requester.id) {
+        return res.status(404).json({ error: "Course messaging is unavailable" });
+      }
+      if (!(await canStudentReadSchoolCourse(schoolId.data, courseId.data, requester.id))) {
+        return res.status(403).json({ error: "You cannot message this course instructor" });
+      }
+      const instructorMembership = await storage.getSchoolMembership(schoolId.data, course.created_by);
+      if (!instructorMembership || !["school_admin", "teacher"].includes(instructorMembership.role)) {
+        return res.status(404).json({ error: "Course messaging is unavailable" });
+      }
+      if (instructorMembership.role === "teacher") {
+        const { data: teacherSeat, error: teacherSeatError } = await client
+          .from("school_seat_assignments")
+          .select("user_id")
+          .eq("school_id", schoolId.data)
+          .eq("user_id", course.created_by)
+          .eq("role", "teacher")
+          .eq("status", "active")
+          .maybeSingle();
+        if (teacherSeatError) throw new Error(teacherSeatError.message);
+        if (!teacherSeat) return res.status(404).json({ error: "Course messaging is unavailable" });
+      }
+
+      const { data: conversation, error: conversationError } = await client
+        .from("school_private_course_conversations")
+        .upsert(
+          { course_id: courseId.data, student_id: requester.id },
+          { onConflict: "course_id,student_id", ignoreDuplicates: true },
+        )
+        .select("id")
+        .maybeSingle();
+      if (conversationError) throw new Error(conversationError.message);
+      let conversationId = conversation?.id;
+      if (!conversationId) {
+        const { data: existing, error: existingError } = await client
+          .from("school_private_course_conversations")
+          .select("id")
+          .eq("course_id", courseId.data)
+          .eq("student_id", requester.id)
+          .single();
+        if (existingError) throw new Error(existingError.message);
+        conversationId = existing.id;
+      }
+      const summary = await getSchoolPrivateCourseConversation(conversationId, requester.id);
+      if (!summary) return res.status(403).json({ error: "Course messaging is unavailable" });
+      return res.json({ ...summary, unreadCount: 0 });
+    } catch (error) {
+      console.error("Failed to open school course conversation:", error);
+      return res.status(500).json({ error: "Could not open instructor conversation" });
     }
   });
 
@@ -3187,11 +3379,45 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/messages/:id", async (req, res) => {
     try {
-      const requester = await requireAuthenticatedMessagingUser(req, res);
+      const requester = await requireAuthenticatedProfile(req, res);
       if (!requester) return;
       const id = z.string().uuid().parse(req.params.id);
       const conversation = await storage.getCourseConversation(id, requester.id);
-      if (!conversation) return res.status(404).json({ error: "Conversation not found" });
+      if (!conversation) {
+        const schoolConversation = await getSchoolPrivateCourseConversation(id, requester.id);
+        if (!schoolConversation) return res.status(404).json({ error: "Conversation not found" });
+        const client = createSupabaseAdminClient();
+        const now = new Date().toISOString();
+        const { error: readError } = await client
+          .from("school_private_course_messages")
+          .update({ read_at: now })
+          .eq("conversation_id", id)
+          .neq("sender_id", requester.id)
+          .is("read_at", null);
+        if (readError) throw new Error(readError.message);
+        const { data: rows, error: messagesError } = await client
+          .from("school_private_course_messages")
+          .select("id,conversation_id,sender_id,body,created_at,read_at,sender:profiles!school_private_course_messages_sender_id_fkey(full_name)")
+          .eq("conversation_id", id)
+          .order("created_at", { ascending: true })
+          .limit(100);
+        if (messagesError) throw new Error(messagesError.message);
+        return res.json({
+          conversation: { ...schoolConversation, unreadCount: 0 },
+          messages: (rows ?? []).map((row) => {
+            const sender = Array.isArray(row.sender) ? row.sender[0] : row.sender;
+            return {
+              id: row.id,
+              conversationId: row.conversation_id,
+              senderId: row.sender_id,
+              senderName: sender?.full_name ?? "User",
+              body: row.body,
+              createdAt: row.created_at,
+              readAt: row.read_at,
+            };
+          }),
+        });
+      }
       const course = await storage.getCourse(conversation.courseId);
       if (!course || !canAccessCourseConversation(requester, conversation, course)) {
         return res.status(404).json({ error: "Conversation not found" });
@@ -3211,12 +3437,36 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/messages/:id", async (req, res) => {
     try {
-      const requester = await requireAuthenticatedMessagingUser(req, res);
+      const requester = await requireAuthenticatedProfile(req, res);
       if (!requester) return;
       const id = z.string().uuid().parse(req.params.id);
       const { body } = z.object({ body: z.string().trim().min(1).max(4000) }).parse(req.body);
       const conversation = await storage.getCourseConversation(id, requester.id);
-      if (!conversation) return res.status(404).json({ error: "Conversation not found" });
+      if (!conversation) {
+        const schoolConversation = await getSchoolPrivateCourseConversation(id, requester.id);
+        if (!schoolConversation) return res.status(404).json({ error: "Conversation not found" });
+        const client = createSupabaseAdminClient();
+        const { data: inserted, error: insertError } = await client
+          .from("school_private_course_messages")
+          .insert({ conversation_id: id, sender_id: requester.id, body })
+          .select("id,conversation_id,sender_id,body,created_at,read_at")
+          .single();
+        if (insertError) throw new Error(insertError.message);
+        const { error: updateError } = await client
+          .from("school_private_course_conversations")
+          .update({ updated_at: inserted.created_at })
+          .eq("id", id);
+        if (updateError) throw new Error(updateError.message);
+        return res.status(201).json({
+          id: inserted.id,
+          conversationId: inserted.conversation_id,
+          senderId: inserted.sender_id,
+          senderName: requester.fullName,
+          body: inserted.body,
+          createdAt: inserted.created_at,
+          readAt: inserted.read_at,
+        });
+      }
       const course = await storage.getCourse(conversation.courseId);
       if (!course || !canAccessCourseConversation(requester, conversation, course)) {
         return res.status(404).json({ error: "Conversation not found" });

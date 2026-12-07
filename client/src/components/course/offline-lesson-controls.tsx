@@ -137,7 +137,7 @@ export function OfflineLessonControls({
         )}
         {bundle && (
           <Link href="/offline-lessons" className="text-sm font-medium text-primary underline-offset-4 hover:underline">
-            Manage offline lessons
+            Manage saved lessons
           </Link>
         )}
       </div>

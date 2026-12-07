@@ -51,7 +51,7 @@ interface NavItem {
 const navItems: NavItem[] = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/courses#my-courses", label: "My Courses", icon: BookOpen, sectionId: "my-courses" },
-  { href: "/offline-lessons", label: "Offline lessons", icon: CloudDownload },
+  { href: "/offline-lessons", label: "Saved lessons", icon: CloudDownload },
   { href: "/projects", label: "Projects", icon: FolderKanban },
   { href: "/partners", label: "Become a Partner", icon: Handshake },
 ];

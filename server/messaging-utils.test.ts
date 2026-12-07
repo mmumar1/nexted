@@ -1,7 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { Course, CourseConversationSummary, User } from "../shared/schema.js";
-import { canAccessCourseConversation, canStartCourseConversation } from "./messaging-utils.js";
+import {
+  canAccessCourseConversation,
+  canAccessSchoolPrivateCourseConversation,
+  canStartCourseConversation,
+} from "./messaging-utils.js";
 
 const student: User = {
   id: "student-1",
@@ -65,5 +69,41 @@ describe("course messaging authorization", () => {
     assert.equal(canAccessCourseConversation(teacher, conversation, course), true);
     assert.equal(canAccessCourseConversation(otherTeacher, conversation, course), false);
     assert.equal(canAccessCourseConversation({ ...teacher, role: "admin" }, conversation, course), true);
+  });
+
+  it("limits school-course conversations to the assigned student and active course owner", () => {
+    const access = {
+      requesterId: student.id,
+      studentId: student.id,
+      instructorId: "school-teacher-1",
+      membershipRole: "student",
+      schoolIsActive: true,
+      hasCourseAccess: true,
+      hasActiveTeacherSeat: false,
+    };
+    assert.equal(canAccessSchoolPrivateCourseConversation(access), true);
+    assert.equal(canAccessSchoolPrivateCourseConversation({ ...access, requesterId: "other-student" }), false);
+    assert.equal(canAccessSchoolPrivateCourseConversation({ ...access, hasCourseAccess: false }), false);
+    assert.equal(canAccessSchoolPrivateCourseConversation({ ...access, membershipRole: "teacher" }), false);
+    assert.equal(canAccessSchoolPrivateCourseConversation({
+      ...access,
+      requesterId: "school-teacher-1",
+      membershipRole: "teacher",
+      hasCourseAccess: false,
+      hasActiveTeacherSeat: true,
+    }), true);
+    assert.equal(canAccessSchoolPrivateCourseConversation({
+      ...access,
+      requesterId: "school-teacher-1",
+      membershipRole: "teacher",
+      hasCourseAccess: false,
+    }), false);
+    assert.equal(canAccessSchoolPrivateCourseConversation({
+      ...access,
+      requesterId: "school-admin-1",
+      instructorId: "school-teacher-1",
+      membershipRole: "school_admin",
+      hasCourseAccess: false,
+    }), false);
   });
 });

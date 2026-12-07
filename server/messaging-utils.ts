@@ -18,3 +18,27 @@ export function canAccessCourseConversation(
   if (user.role === "student") return conversation.studentId === user.id;
   return isMessagingStaffRole(user.role) && course.instructorId === user.id;
 }
+
+export interface SchoolPrivateCourseConversationAccess {
+  requesterId: string;
+  studentId: string;
+  instructorId: string;
+  membershipRole: string | null;
+  schoolIsActive: boolean;
+  hasCourseAccess: boolean;
+  hasActiveTeacherSeat: boolean;
+}
+
+export function canAccessSchoolPrivateCourseConversation(
+  access: SchoolPrivateCourseConversationAccess,
+): boolean {
+  if (!access.schoolIsActive) return false;
+  if (access.requesterId === access.studentId) {
+    return access.membershipRole === "student" && access.hasCourseAccess;
+  }
+  if (access.requesterId === access.instructorId) {
+    return access.membershipRole === "school_admin"
+      || (access.membershipRole === "teacher" && access.hasActiveTeacherSeat);
+  }
+  return false;
+}

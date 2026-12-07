@@ -85,7 +85,7 @@ export function OfflineLessonsPage() {
           Back to Learnpedia
         </Link>
         <div>
-          <h1 className="text-3xl font-bold">Offline lessons</h1>
+          <h1 className="text-3xl font-bold">Saved lessons</h1>
           <p className="mt-2 text-muted-foreground">
             Saved lesson text and images are stored on this device for up to 7 days after access is checked.
             Renew while online to keep them available.
@@ -133,7 +133,7 @@ export function OfflineLessonsPage() {
       ) : (
         <div className="rounded-xl border border-dashed p-8 text-center">
           <CloudDownload className="mx-auto h-8 w-8 text-muted-foreground" aria-hidden="true" />
-          <h2 className="mt-3 text-lg font-semibold">No offline lessons saved</h2>
+          <h2 className="mt-3 text-lg font-semibold">No saved lessons yet</h2>
           <p className="mt-2 text-sm text-muted-foreground">Open an accessible lesson while online and choose “Download for offline”.</p>
         </div>
       )}
@@ -200,7 +200,7 @@ export function OfflineLessonPage() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <Link href="/offline-lessons" className="inline-flex items-center gap-2 text-sm font-medium text-primary underline-offset-4 hover:underline">
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          All offline lessons
+          All saved lessons
         </Link>
         <Badge variant={isOnline ? "outline" : "secondary"}>{isOnline ? "Network available" : "Offline"}</Badge>
       </header>
@@ -210,7 +210,7 @@ export function OfflineLessonPage() {
         <section className="space-y-3 rounded-xl border border-destructive/40 p-5" role="alert">
           <h1 className="text-xl font-semibold">Could not open this offline lesson</h1>
           <p className="text-sm">{errorMessage}</p>
-          <Link href="/offline-lessons" className="text-sm font-medium text-primary underline-offset-4 hover:underline">Return to offline lessons</Link>
+          <Link href="/offline-lessons" className="text-sm font-medium text-primary underline-offset-4 hover:underline">Return to saved lessons</Link>
         </section>
       )}
       {bundle && !expired && (

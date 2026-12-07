@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArchiveRestore, ArrowLeft, ArrowRight, BookOpen, CheckCircle2, Pencil, Plus, School, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowLeft, ArrowRight, BookOpen, CheckCircle2, Menu, MessageCircle, Pencil, Plus, School, Trash2 } from "lucide-react";
+import { useLocation } from "wouter";
 import { Navbar } from "@/components/navbar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,6 +21,8 @@ import { OfflineLessonControls } from "@/components/course/offline-lesson-contro
 import { SchoolLearningResources } from "@/components/school/school-learning-resources";
 import { QuizMarkdownContent } from "@/components/quiz/quiz-markdown";
 import { LessonSpeechControls } from "@/components/course/lesson-speech-controls";
+import { ModuleSidebar, type CourseModuleItem } from "@/components/course/module-sidebar";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/lib/auth-context";
 import { getSchoolAccessIssue, getSchoolApiErrorMessage } from "@/lib/school-errors";
@@ -151,6 +154,7 @@ const createQuizQuestion = (): SchoolPrivateCourseQuizQuestion => ({
 
 export default function SchoolLearningPage() {
   const { user, isAuthenticated } = useAuth();
+  const [, setLocation] = useLocation();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [selectedSchoolId, setSelectedSchoolId] = useState(() => new URLSearchParams(window.location.search).get("schoolId") ?? "");
@@ -182,6 +186,7 @@ export default function SchoolLearningPage() {
   const [quizResult, setQuizResult] = useState<SchoolPrivateCourseQuizAttemptResult | null>(null);
   const [studentClassId, setStudentClassId] = useState("");
   const [classJoinCode, setClassJoinCode] = useState("");
+  const [isModuleSheetOpen, setModuleSheetOpen] = useState(false);
 
   useEffect(() => {
     if (!isAuthenticated) window.location.assign("/login");
@@ -264,7 +269,12 @@ export default function SchoolLearningPage() {
       setModuleEditDraft(null);
       return;
     }
-    if (!selectableCourses.some((course) => course.id === selectedCourseId)) {
+    if (selectedCourseId && !selectableCourses.some((course) => course.id === selectedCourseId)) {
+      setSelectedCourseId("");
+      setModuleEditDraft(null);
+      return;
+    }
+    if (isSchoolStaff && !selectedCourseId) {
       setSelectedCourseId(selectableCourses[0].id);
     }
   }, [courses.data, isSchoolStaff, selectedCourseId]);
@@ -307,6 +317,36 @@ export default function SchoolLearningPage() {
   const activeLessonIndex = activeLesson ? lessonModules.findIndex((module) => module.id === activeLesson.id) : -1;
   const previousLesson = activeLessonIndex > 0 ? lessonModules[activeLessonIndex - 1] : undefined;
   const nextLesson = activeLessonIndex >= 0 ? lessonModules[activeLessonIndex + 1] : undefined;
+  const sidebarModules = useMemo<CourseModuleItem[]>(() => {
+    if (!courseDetail.data) return [];
+    const { course, modules, lessonProgress, quizzes } = courseDetail.data;
+    return modules.map((module) => {
+      const childLessons = lessonModules.filter((lesson) => lesson.parent_module_id === module.id);
+      const lessonStatus = lessonProgress[module.id];
+      return {
+        id: module.id,
+        courseId: course.id,
+        title: module.title,
+        order: module.sort_order,
+        content: module.content,
+        contentBlocks: module.content_blocks,
+        videoUrl: null,
+        videoUrls: module.video_urls,
+        imageUrl: null,
+        imageAlt: null,
+        parentModuleId: module.parent_module_id,
+        prerequisiteModuleId: null,
+        duration: module.duration_minutes,
+        isCompleted: module.parent_module_id
+          ? !!lessonStatus?.completedAt
+          : childLessons.length > 0 && childLessons.every((lesson) => !!lessonProgress[lesson.id]?.completedAt),
+        isLocked: false,
+        requiresSubscription: false,
+        hasQuiz: quizzes.some((quiz) => quiz.module_id === module.id && quiz.status === "published"),
+        isQuizPassed: lessonStatus?.latestPassed === true,
+      };
+    });
+  }, [courseDetail.data, lessonModules]);
   const eligibleStudentRows = eligibleStudents.data?.students ?? [];
   const pickerDisplayPage = eligibleStudents.data
     ? Math.floor(eligibleStudents.data.offset / STUDENT_PICKER_PAGE_SIZE)
@@ -490,6 +530,23 @@ export default function SchoolLearningPage() {
     },
     onError: (error: Error) => toast({
       title: "Could not request course access",
+      description: getSchoolApiErrorMessage(error),
+      variant: "destructive",
+    }),
+  });
+
+  const openSchoolInstructorConversation = useMutation({
+    mutationFn: () => apiRequest(
+      "POST",
+      `/api/messages/school-course/${selectedSchoolId}/${selectedCourseId}`,
+      {},
+    ),
+    onSuccess: async (conversation: { id: string }) => {
+      await queryClient.invalidateQueries({ queryKey: ["/api/messages", user?.id] });
+      setLocation(`/messages/${conversation.id}`);
+    },
+    onError: (error: Error) => toast({
+      title: "Could not open instructor conversation",
       description: getSchoolApiErrorMessage(error),
       variant: "destructive",
     }),
@@ -685,6 +742,18 @@ export default function SchoolLearningPage() {
     setSelectedLessonId(lessonId);
     setQuizAnswers({});
     setQuizResult(null);
+  };
+
+  const selectSidebarModule = (moduleId: string) => {
+    setModuleSheetOpen(false);
+    const selectedModule = courseDetail.data?.modules.find((module) => module.id === moduleId);
+    if (!selectedModule) return;
+    if (selectedModule.parent_module_id) {
+      selectLesson(selectedModule.id);
+      return;
+    }
+    const firstLesson = lessonModules.find((lesson) => lesson.parent_module_id === selectedModule.id);
+    if (firstLesson) selectLesson(firstLesson.id);
   };
 
   const importCourseRosterCsv = async (file: File) => {
@@ -1168,7 +1237,7 @@ export default function SchoolLearningPage() {
 
             {!!courses.data?.length && (
               <div className={isSchoolStaff ? "grid gap-5 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.4fr)]" : "space-y-5"}>
-                <Card>
+                {(!selectedCourseId || isSchoolStaff) && <Card>
                   <CardHeader>
                     <CardTitle>{isSchoolStaff ? "Private courses" : "Courses for schools"}</CardTitle>
                     {!isSchoolStaff && <CardDescription>Request access to school courses. Your school administrator reviews each request.</CardDescription>}
@@ -1255,20 +1324,47 @@ export default function SchoolLearningPage() {
                         );
                       })}
                   </CardContent>
-                </Card>
+                </Card>}
 
                 {(isSchoolStaff || !!selectedCourseId) && <Card>
                   <CardHeader>
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div>
+                          {!isSchoolStaff && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="-ml-2 mb-2"
+                              onClick={() => {
+                                setSelectedCourseId("");
+                                setSelectedLessonId("");
+                              }}
+                            >
+                              <ArrowLeft className="mr-2 h-4 w-4" />Courses for schools
+                            </Button>
+                          )}
                         <CardTitle>{courseDetail.data?.course.title ?? "Course lessons"}</CardTitle>
                         <CardDescription>{courseDetail.data?.course.description}</CardDescription>
                         {courseDetail.data?.course.status === "archived" && (
                           <p className="mt-2 text-sm font-medium text-amber-700 dark:text-amber-400">Archived — rostered students retain read access for up to 28 days.</p>
                         )}
                       </div>
-                      {isSchoolStaff && courseDetail.data && (
-                        <div className="flex flex-wrap gap-2">
+                      <div className="flex flex-wrap gap-2">
+                        {!isSchoolStaff && courseDetail.data && courseDetail.data.course.created_by !== user?.id && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={openSchoolInstructorConversation.isPending}
+                              onClick={() => openSchoolInstructorConversation.mutate()}
+                            >
+                              <MessageCircle className="mr-2 h-4 w-4" />
+                              {openSchoolInstructorConversation.isPending ? "Opening conversation…" : "Message instructor"}
+                            </Button>
+                          )}
+                        {isSchoolStaff && courseDetail.data && (
+                        <>
                           <Button type="button" variant="outline" size="sm" onClick={() => setEditingCourse((editing) => !editing)}>
                             <Pencil className="mr-2 h-4 w-4" />Edit details
                           </Button>
@@ -1287,15 +1383,26 @@ export default function SchoolLearningPage() {
                               ? <><ArchiveRestore className="mr-2 h-4 w-4" />Restore</>
                               : <><Archive className="mr-2 h-4 w-4" />Archive</>}
                           </Button>
-                        </div>
-                      )}
+                        </>
+                        )}
+                      </div>
                     </div>
                   </CardHeader>
                   <CardContent>
                     {courseDetail.isLoading && <p className="text-sm text-muted-foreground">Loading course…</p>}
                     {courseDetail.error && <p role="alert" className="text-sm text-destructive">{getSchoolApiErrorMessage(courseDetail.error)}</p>}
                     {courseDetail.data && (
-                      <div className="space-y-5">
+                      <div className={isSchoolStaff ? "space-y-5" : "grid gap-6 lg:grid-cols-[280px_minmax(0,1fr)]"}>
+                        {!isSchoolStaff && (
+                          <div className="hidden lg:block">
+                            <ModuleSidebar
+                              modules={sidebarModules}
+                              activeModuleId={activeLesson?.id}
+                              onSelect={selectSidebarModule}
+                            />
+                          </div>
+                        )}
+                        <div className="min-w-0 space-y-5">
                         {editingCourse && isSchoolStaff && (
                           <section className="space-y-3 rounded-lg border p-4">
                             <div className="flex gap-2">
@@ -1536,7 +1643,7 @@ export default function SchoolLearningPage() {
                             </div>
                           </section>
                         )}
-                        <nav aria-label="Course lessons" className="space-y-3">
+                        {isSchoolStaff && <nav aria-label="Course lessons" className="space-y-3">
                           {courseRootModules.map((module) => (
                             <div key={module.id} className="space-y-2">
                               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1596,7 +1703,7 @@ export default function SchoolLearningPage() {
                               ))}
                             </div>
                           ))}
-                        </nav>
+                        </nav>}
                         {moduleEditDraft && isSchoolStaff && (
                           <section className="space-y-3 rounded-lg border p-4">
                             <h3 className="font-semibold">{moduleEditDraft.isLesson ? "Edit lesson" : "Edit module"}</h3>
@@ -1641,6 +1748,33 @@ export default function SchoolLearningPage() {
                           </section>
                         )}
                         {activeLesson && (
+                          <>
+                          {!isSchoolStaff && (
+                            <div className="flex items-center justify-between gap-3 lg:hidden">
+                              <Sheet open={isModuleSheetOpen} onOpenChange={setModuleSheetOpen}>
+                                <SheetTrigger asChild>
+                                  <Button type="button" variant="outline" className="gap-2" aria-label="Open course modules">
+                                    <Menu className="h-4 w-4" />Modules
+                                  </Button>
+                                </SheetTrigger>
+                                <SheetContent side="left" className="flex w-[min(20rem,85vw)] flex-col gap-4 overflow-y-auto p-4 sm:max-w-sm">
+                                  <SheetHeader className="pr-8">
+                                    <SheetTitle>Course modules</SheetTitle>
+                                  </SheetHeader>
+                                  <div className="min-h-0 flex-1 overflow-y-auto">
+                                    <ModuleSidebar
+                                      modules={sidebarModules}
+                                      activeModuleId={activeLesson.id}
+                                      onSelect={selectSidebarModule}
+                                    />
+                                  </div>
+                                </SheetContent>
+                              </Sheet>
+                              <p className="text-sm text-muted-foreground" aria-live="polite">
+                                Lesson {activeLessonIndex + 1} of {lessonModules.length}
+                              </p>
+                            </div>
+                          )}
                           <article className="lesson-content-area space-y-4 border-t pt-5">
                             <div className="flex flex-wrap items-start justify-between gap-3">
                               <div>
@@ -1868,7 +2002,10 @@ export default function SchoolLearningPage() {
                               </section>
                             ) : (
                               <section className="no-print space-y-3 rounded-lg border p-4">
-                                <h3 className="font-semibold">Complete this lesson</h3>
+                                <div>
+                                  <h3 className="font-semibold">Track your progress</h3>
+                                  <p className="mt-1 text-sm text-muted-foreground">Completion is optional and does not restrict access to other lessons.</p>
+                                </div>
                                 {activeLessonProgress?.completedAt ? (
                                   <p className="flex items-center gap-2 text-sm font-medium text-green-700 dark:text-green-400">
                                     <CheckCircle2 className="h-4 w-4" />Lesson completed
@@ -1885,7 +2022,7 @@ export default function SchoolLearningPage() {
                                       disabled={!courseDetail.data?.canInteract || completePrivateLesson.isPending}
                                       onClick={() => completePrivateLesson.mutate()}
                                     >
-                                      {completePrivateLesson.isPending ? "Saving progress…" : "Mark lesson complete"}
+                                      {completePrivateLesson.isPending ? "Saving progress…" : "Mark lesson complete (optional)"}
                                     </Button>
                                   </>
                                 )}
@@ -1912,7 +2049,9 @@ export default function SchoolLearningPage() {
                               </Button>
                             </nav>
                           </article>
+                          </>
                         )}
+                        </div>
                       </div>
                     )}
                   </CardContent>

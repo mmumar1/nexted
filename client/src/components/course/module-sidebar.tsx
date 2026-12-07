@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { CheckCircle2, ChevronDown, Circle, Lock } from "lucide-react";
+import { CheckCircle2, ChevronsDownUp, ChevronsUpDown, Circle, Lock } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { getModuleDisplayLabel } from "@/lib/module-utils";
@@ -48,6 +49,11 @@ export function ModuleSidebar({ modules, activeModuleId, onSelect }: ModuleSideb
   }, [activeModuleId, modules]);
 
   const [expandedIds, setExpandedIds] = useState<string[]>([]);
+  const expandableIds = useMemo(
+    () => rootModules.filter((module) => (childMap.get(module.id)?.length ?? 0) > 0).map((module) => module.id),
+    [childMap, rootModules],
+  );
+  const allExpanded = expandableIds.length > 0 && expandableIds.every((id) => expandedIds.includes(id));
 
   useEffect(() => {
     const initialOpen = rootModules
@@ -155,7 +161,23 @@ export function ModuleSidebar({ modules, activeModuleId, onSelect }: ModuleSideb
               {completedCount} of {modules.length} completed
             </p>
           </div>
-          <span className="text-sm font-semibold text-primary">{Math.round(progress)}%</span>
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-semibold text-primary">{Math.round(progress)}%</span>
+            {!!expandableIds.length && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-8 px-2 text-xs"
+                onClick={() => setExpandedIds(allExpanded ? [] : expandableIds)}
+                aria-label={allExpanded ? "Collapse all modules" : "Expand all modules"}
+              >
+                {allExpanded
+                  ? <><ChevronsDownUp className="mr-1 h-4 w-4" />Collapse all</>
+                  : <><ChevronsUpDown className="mr-1 h-4 w-4" />Expand all</>}
+              </Button>
+            )}
+          </div>
         </div>
         <Progress value={progress} className="h-1.5" />
       </div>
